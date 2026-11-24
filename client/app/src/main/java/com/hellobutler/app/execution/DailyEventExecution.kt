@@ -1,3 +1,4 @@
+
 package com.hellobutler.app.execution
 
 import android.app.NotificationChannel
@@ -18,155 +19,418 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.hellobutler.app.ButlerApplication
+import com.hellobutler.app.data.local.DailyEventEntity
+import com.hellobutler.app.execution.audio.AudioExecution
+import com.hellobutler.app.execution.audio.AudioWorkflows
 import com.hellobutler.app.sync.DailySyncWorker
+import java.time.LocalDate
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
+/**
+ * Handles the Android-side lifecycle of scheduled daily events.
+ *
+ * When an event becomes due, this file validates its current state,
+ * attempts automatic playback when permitted, or provides a deferred
+ * playback option when immediate execution is unavailable.
+ *
+ * It also restores event schedules after system changes such as
+ * device reboot, app updates, and time changes.
+ *
+ * Responsibilities:
+ * - Receive and validate scheduled event alarms.
+ * - Dispatch playback requests or defer execution.
+ * - Recover pending schedules and interrupted audio preparation.
+ * - Support legacy speech commands.
+ * - Validate that audio executions still match their original events.
+ *
+ * Boundaries:
+ * - DailyEventScheduler owns alarm registration and cancellation.
+ * - DailyEventRepository handles playback eligibility and preparation.
+ * - ButlerAudioPlaybackService owns actual audio playback.
+ */
+
+
+/** Exposes speaking state to observers without allowing direct mutation. */
 object SpeechPlaybackState {
     private val mutableSpeaking = MutableStateFlow(false)
+
     val speaking = mutableSpeaking.asStateFlow()
-    internal fun setSpeaking(value: Boolean) { mutableSpeaking.value = value }
+
+    /** Updates the speaking state when playback starts or stops. */
+    internal fun setSpeaking(value: Boolean) {
+        mutableSpeaking.value = value
+    }
 }
 
+/** Handles scheduled alarms and dispatches eligible event playback. */
 class DailyEventAlarmReceiver : BroadcastReceiver() {
+
+    /** Validates an incoming alarm and initiates or defers playback. */
     override fun onReceive(context: Context, intent: Intent) {
+        // 1. Validate the alarm action and event identity.
         if (intent.action != ACTION_EXECUTE_EVENT) return
         val eventId = intent.getStringExtra(EXTRA_EVENT_ID) ?: return
+
         val pending = goAsync()
-        (context.applicationContext as ButlerApplication).applicationScope.launch {
+        val application = context.applicationContext as ButlerApplication
+
+        application.applicationScope.launch {
             try {
-                val container = (context.applicationContext as ButlerApplication).container
-                val event = container.database.dailyEventDao().get(eventId) ?: return@launch
-                if (!event.isDueForSpeech() || !event.matchesAlarm(intent.getIntExtra(EXTRA_EVENT_VERSION, -1), intent.getLongExtra(EXTRA_EVENT_TRIGGER, -1))) return@launch
-                if (!container.dailyEventRepository.offerEventPlayback(event) { current, ready ->
-                        DeferredSpeechNotification.show(context, current, audioReady = ready)
-                    }) DailyEventExecutionWorker.enqueue(context, event, 0)
-                if ( container.soundVoice.state.value.allows(com.hellobutler.app.execution.audio.AudioWorkflows.forEvent(event.eventType))) {
-                    try { ButlerAudioPlaybackService.playEvent(context, eventId, automatic = true, expectedVersion = event.version, expectedTrigger = event.triggerAtMillis()) }
-                    catch (_: IllegalStateException) { DailyEventExecutionWorker.enqueue(context, event, 0) }
-                    catch (_: SecurityException) { DailyEventExecutionWorker.enqueue(context, event, 0) }
+                // 2. Load the canonical event and reject outdated alarms.
+                val container = application.container
+                val event = container.database.dailyEventDao().get(eventId)
+                    ?: return@launch
+
+                if (!event.isDueForSpeech() || !event.matchesAlarm(
+                        intent.getIntExtra(EXTRA_EVENT_VERSION, -1),
+                        intent.getLongExtra(EXTRA_EVENT_TRIGGER, -1),
+                    )
+                ) {
+                    return@launch
                 }
-            } finally { pending.finish() }
+
+                // 3. Offer playback or enqueue a deferred attempt.
+                val offered = container.dailyEventRepository.offerEventPlayback(
+                    event,
+                ) { current, ready ->
+                    DeferredSpeechNotification.show(
+                        context,
+                        current,
+                        audioReady = ready,
+                    )
+                }
+
+                if (!offered) {
+                    DailyEventExecutionWorker.enqueue(context, event, 0)
+                }
+
+                // 4. Start automatic playback if sound/voice settings allow it.
+                val workflow = AudioWorkflows.forEvent(event.eventType)
+
+                if (container.soundVoice.state.value.allows(workflow)) {
+                    try {
+                        ButlerAudioPlaybackService.playEvent(
+                            context,
+                            eventId,
+                            automatic = true,
+                            expectedVersion = event.version,
+                            expectedTrigger = event.triggerAtMillis(),
+                        )
+                    } catch (_: IllegalStateException) {
+                        // Android may restrict background service startup.
+                        DailyEventExecutionWorker.enqueue(context, event, 0)
+                    } catch (_: SecurityException) {
+                        DailyEventExecutionWorker.enqueue(context, event, 0)
+                    }
+                }
+            } finally {
+                // 5. Release the asynchronous broadcast in every outcome.
+                pending.finish()
+            }
         }
     }
 }
 
+/** Requests schedule recovery after relevant Android system changes. */
 class ScheduleRestoreReceiver : BroadcastReceiver() {
+
+    /** Restores schedules after reboot, app update, or clock changes. */
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action in setOf(
-                Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED,
-                Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
-                android.app.AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
-            )) {
-            ScheduleRestoreWorker.enqueue(context)
-            NightlyPlanSyncWorker.scheduleNext(context)
-            DailySyncWorker.enqueue(context)
-        }
+        val restoreActions = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            android.app.AlarmManager
+                .ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
+        )
+
+        if (intent.action !in restoreActions) return
+
+        // Restore event alarms, nightly planning, and daily synchronization.
+        ScheduleRestoreWorker.enqueue(context)
+        NightlyPlanSyncWorker.scheduleNext(context)
+        DailySyncWorker.enqueue(context)
     }
 }
 
-/** Compatibility entry point for existing scheduled Listen intents; playback has one owner. */
+/** Supports legacy speech intents while delegating playback to its current owner. */
 class SpeechForegroundService : Service() {
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP_SPEECH) ButlerAudioPlaybackService.stop(this)
-        else intent?.getStringExtra(EXTRA_EVENT_ID)?.let { eventId ->
-            val channel = NotificationChannel("butler_speech", "Butler speech", NotificationManager.IMPORTANCE_LOW)
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-            val notification = NotificationCompat.Builder(this, "butler_speech")
-                .setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("Hello Butler").setContentText("Preparing speech…").build()
-            if (Build.VERSION.SDK_INT >= 29) startForeground(4102, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
-            else startForeground(4102, notification)
-            try { ButlerAudioPlaybackService.playEvent(this, eventId) }
-            finally { stopForeground(STOP_FOREGROUND_REMOVE) }
+
+    /** Handles legacy stop commands and foreground playback requests. */
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
+        // 1. Delegate stop commands or extract the requested event.
+        if (intent?.action == ACTION_STOP_SPEECH) {
+            ButlerAudioPlaybackService.stop(this)
+        } else {
+            intent?.getStringExtra(EXTRA_EVENT_ID)?.let { eventId ->
+                // 2. Create the notification required for foreground execution.
+                val channel = NotificationChannel(
+                    "butler_speech",
+                    "Butler speech",
+                    NotificationManager.IMPORTANCE_LOW,
+                )
+
+                getSystemService(NotificationManager::class.java)
+                    .createNotificationChannel(channel)
+
+                val notification = NotificationCompat.Builder(
+                    this,
+                    "butler_speech",
+                )
+                    .setSmallIcon(android.R.drawable.ic_media_play)
+                    .setContentTitle("Hello Butler")
+                    .setContentText("Preparing speech…")
+                    .build()
+
+                // 3. Enter foreground mode before requesting playback.
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(
+                        4102,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                    )
+                } else {
+                    startForeground(4102, notification)
+                }
+
+                // 4. Delegate playback and remove this service's notification.
+                try {
+                    ButlerAudioPlaybackService.playEvent(this, eventId)
+                } finally {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                }
+            }
         }
+
+        // 5. Stop this compatibility service after handling the command.
         stopSelf(startId)
         return START_NOT_STICKY
     }
+
+    /** Disables binding because this service only handles start commands. */
     override fun onBind(intent: Intent?): IBinder? = null
+
     companion object {
-        const val ACTION_STOP_SPEECH = "com.hellobutler.app.STOP_SPEECH"
-        fun start(context: Context, eventId: String) = ButlerAudioPlaybackService.playEvent(context, eventId, automatic = true)
-        fun stop(context: Context) = ButlerAudioPlaybackService.stop(context)
+        const val ACTION_STOP_SPEECH =
+            "com.hellobutler.app.STOP_SPEECH"
+
+        /** Starts automatic event playback through the current audio service. */
+        fun start(context: Context, eventId: String) =
+            ButlerAudioPlaybackService.playEvent(
+                context,
+                eventId,
+                automatic = true,
+            )
+
+        /** Stops playback through the current audio service. */
+        fun stop(context: Context) =
+            ButlerAudioPlaybackService.stop(context)
     }
 }
 
-class DailyEventExecutionWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+/** Retries offering scheduled playback when immediate execution cannot proceed. */
+class DailyEventExecutionWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    /** Validates the captured event and offers deferred playback. */
     override suspend fun doWork(): Result {
-        val eventId = inputData.getString(EXTRA_EVENT_ID) ?: return Result.success()
+        // 1. Identify the scheduled event.
+        val eventId = inputData.getString(EXTRA_EVENT_ID)
+            ?: return Result.success()
+
         return try {
-            val container = (applicationContext as ButlerApplication).container
+            // 2. Load the canonical event and validate the captured alarm.
+            val container =
+                (applicationContext as ButlerApplication).container
+
             val event = container.database.dailyEventDao().get(eventId)
-            if (event != null && event.isDueForSpeech() && event.matchesAlarm(
-                    inputData.getInt(EXTRA_EVENT_VERSION, -1), inputData.getLong(EXTRA_EVENT_TRIGGER, -1),
-                )) {
-                // A delayed worker has no background FGS exemption. The Listen action does.
-                if (!container.dailyEventRepository.offerEventPlayback(event) { current, ready ->
-                        DeferredSpeechNotification.show(applicationContext, current, audioReady = ready)
-                    }) return Result.retry()
+
+            if (event != null &&
+                event.isDueForSpeech() &&
+                event.matchesAlarm(
+                    inputData.getInt(EXTRA_EVENT_VERSION, -1),
+                    inputData.getLong(EXTRA_EVENT_TRIGGER, -1),
+                )
+            ) {
+                // 3. Offer playback without starting a foreground service.
+                // Delayed workers lack the alarm's background FGS exemption.
+                val offered =
+                    container.dailyEventRepository.offerEventPlayback(
+                        event,
+                    ) { current, ready ->
+                        DeferredSpeechNotification.show(
+                            applicationContext,
+                            current,
+                            audioReady = ready,
+                        )
+                    }
+
+                if (!offered) return Result.retry()
             }
+
+            // 4. Missing, outdated, or successfully offered work is complete.
             Result.success()
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        } catch (cancelled: CancellationException) {
+            // Propagate cancellation instead of treating it as a failure.
             throw cancelled
         } catch (error: Exception) {
-            Log.w("HelloButlerTTS", "Could not offer scheduled playback", error)
+            Log.w(
+                "HelloButlerTTS",
+                "Could not offer scheduled playback",
+                error,
+            )
             Result.retry()
         }
     }
 
     companion object {
-        fun enqueue(context: Context, event: com.hellobutler.app.data.local.DailyEventEntity, delayMillis: Long) =
-            enqueue(context, event.id, delayMillis, event.version, event.triggerAtMillis() ?: -1)
 
-        fun enqueue(context: Context, eventId: String, delayMillis: Long, version: Int, trigger: Long) {
-            val request = OneTimeWorkRequestBuilder<DailyEventExecutionWorker>()
-                .setInputData(Data.Builder().putString(EXTRA_EVENT_ID, eventId)
-                    .putInt(EXTRA_EVENT_VERSION, version).putLong(EXTRA_EVENT_TRIGGER, trigger).build())
-                .setInitialDelay(delayMillis.coerceAtLeast(0), TimeUnit.MILLISECONDS)
+        /** Enqueues playback using the event's current version and trigger. */
+        fun enqueue(
+            context: Context,
+            event: DailyEventEntity,
+            delayMillis: Long,
+        ) = enqueue(
+            context,
+            event.id,
+            delayMillis,
+            event.version,
+            event.triggerAtMillis() ?: -1,
+        )
+
+        /** Creates or replaces the deferred request for a specific event. */
+        fun enqueue(
+            context: Context,
+            eventId: String,
+            delayMillis: Long,
+            version: Int,
+            trigger: Long,
+        ) {
+            val data = Data.Builder()
+                .putString(EXTRA_EVENT_ID, eventId)
+                .putInt(EXTRA_EVENT_VERSION, version)
+                .putLong(EXTRA_EVENT_TRIGGER, trigger)
                 .build()
+
+            val request =
+                OneTimeWorkRequestBuilder<DailyEventExecutionWorker>()
+                    .setInputData(data)
+                    .setInitialDelay(
+                        delayMillis.coerceAtLeast(0),
+                        TimeUnit.MILLISECONDS,
+                    )
+                    .build()
+
+            // Replace older deferred work for the same event identity.
             WorkManager.getInstance(context).enqueueUniqueWork(
-                executionWorkName(eventId), ExistingWorkPolicy.REPLACE, request
+                executionWorkName(eventId),
+                ExistingWorkPolicy.REPLACE,
+                request,
             )
         }
 
+        /** Cancels pending deferred playback for an event. */
         fun cancel(context: Context, eventId: String) {
-            WorkManager.getInstance(context).cancelUniqueWork(executionWorkName(eventId))
+            WorkManager.getInstance(context)
+                .cancelUniqueWork(executionWorkName(eventId))
         }
 
-        private fun executionWorkName(eventId: String) = "daily-event-execution-$eventId"
+        /** Provides the stable work name shared by enqueue and cancel. */
+        private fun executionWorkName(eventId: String) =
+            "daily-event-execution-$eventId"
     }
 }
 
-class ScheduleRestoreWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
+/** Restores pending event schedules and audio-related work after system changes. */
+class ScheduleRestoreWorker(
+    appContext: Context,
+    params: WorkerParameters,
+) : CoroutineWorker(appContext, params) {
+
+    /** Reschedules pending events and recovers interrupted audio workflows. */
     override suspend fun doWork(): Result {
-        val container = (applicationContext as ButlerApplication).container
-        container.database.dailyEventDao().pendingSpokenEvents().forEach(container.eventScheduler::schedule)
+        val container =
+            (applicationContext as ButlerApplication).container
+
+        // 1. Re-register alarms for pending spoken events.
+        container.database.dailyEventDao()
+            .pendingSpokenEvents()
+            .forEach(container.eventScheduler::schedule)
+
+        // 2. Recover audio preparation and previously scheduled workflows.
         container.dailyEventRepository.recoverAudioPreparation()
-        container.audioWorkflowScheduler.recover(cancelInterrupted = false)
+        container.audioWorkflowScheduler.recover(
+            cancelInterrupted = false,
+        )
+
+        // 3. Re-establish the next nightly plan synchronization.
         NightlyPlanSyncWorker.scheduleNext(applicationContext)
+
         return Result.success()
     }
 
     companion object {
+
+        /** Enqueues schedule recovery, replacing any pending recovery request. */
         fun enqueue(context: Context) {
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "restore-daily-event-schedules",
                 ExistingWorkPolicy.REPLACE,
-                OneTimeWorkRequestBuilder<ScheduleRestoreWorker>().build(),
+                OneTimeWorkRequestBuilder<ScheduleRestoreWorker>()
+                    .build(),
             )
         }
     }
 }
 
-/** Rejects executions whose canonical event no longer matches their captured identity and content. */
-internal fun com.hellobutler.app.data.local.DailyEventEntity?.matchesExecution(execution: com.hellobutler.app.execution.audio.AudioExecution): Boolean {
+/**
+ * Rejects audio executions that no longer match their canonical event.
+ * Manual execution bypasses planned-event eligibility, not identity checks.
+ */
+internal fun DailyEventEntity?.matchesExecution(
+    execution: AudioExecution,
+): Boolean {
     val event = this ?: return false
-    return event.version == execution.eventVersion && event.status !in setOf("cancelled", "skipped") &&
-        (execution.manualEvent || (event.status == "planned" && (event.speakAloud || event.eventType == "reminder") &&
-            event.eventDate == java.time.LocalDate.now().toString())) &&
-        (execution.eventText == null || event.spokenText() == execution.eventText) &&
-        (execution.eventTriggerAt == null || event.triggerAtMillis() == execution.eventTriggerAt) &&
-        (execution.eventType == null || event.eventType == execution.eventType) &&
-        (execution.eventSpeakAloud == null || event.speakAloud == execution.eventSpeakAloud)
+
+    // 1. Reject outdated versions and cancelled/skipped events.
+    if (event.version != execution.eventVersion) return false
+    if (event.status in setOf("cancelled", "skipped")) return false
+
+    // 2. Automatic playback requires an eligible planned event for today.
+    if (!execution.manualEvent) {
+        if (event.status != "planned") return false
+        if (!event.speakAloud && event.eventType != "reminder") return false
+        if (event.eventDate != LocalDate.now().toString()) return false
+    }
+
+    // 3. Verify captured execution fields against current event content.
+    // Null captured fields impose no additional matching requirement.
+    if (execution.eventText != null &&
+        event.spokenText() != execution.eventText
+    ) return false
+
+    if (execution.eventTriggerAt != null &&
+        event.triggerAtMillis() != execution.eventTriggerAt
+    ) return false
+
+    if (execution.eventType != null &&
+        event.eventType != execution.eventType
+    ) return false
+
+    if (execution.eventSpeakAloud != null &&
+        event.speakAloud != execution.eventSpeakAloud
+    ) return false
+
+    return true
 }
