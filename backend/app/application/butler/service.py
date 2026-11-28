@@ -35,6 +35,8 @@ class ButlerService:
         self._settings = settings
         self._graph = ButlerGraph(
             ai_provider=ai_provider,
+            session_factory=session_factory,
+            reasoning_cost=settings.butler_reasoning_credit_cost,
             context_loader=ButlerContextLoader(settings, session_factory),
             event_actions=DailyEventActions(changes),
             context_actions=UserContextActions(session_factory),

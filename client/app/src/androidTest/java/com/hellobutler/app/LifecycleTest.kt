@@ -128,7 +128,7 @@ class LifecycleTest {
         val cancelled = mutableListOf<String>()
         val repository = ButlerRepository(
             context, database, EmptyButlerApi(), auth, events, settings,
-            enqueueUpload = { submitted.add(it) }, cancelWork = { cancelled.add(it) },
+            enqueueUpload = { submitted.add(it) }, cancelWork = { cancelled.add(it) }, enqueueCancellation = {},
         )
         val requestId = repository.queueText("Keep processing")
         val invalid = File(context.cacheDir, "invalid-capture.ogg").apply { writeText("invalid") }
@@ -174,7 +174,7 @@ class LifecycleTest {
         }
         val repository = ButlerRepository(
             context, database, api, auth, events, settings,
-            enqueueUpload = { uploaded.add(it) }, cancelWork = { cancelled.add(it) },
+            enqueueUpload = { uploaded.add(it) }, cancelWork = { cancelled.add(it) }, enqueueCancellation = {},
         )
         val first = repository.queueText("First")
         var audioStarts = 0
@@ -187,7 +187,7 @@ class LifecycleTest {
             releaseResult.complete(Unit)
             assertTrue(fetch.await())
             with(database.butlerConversationDao()) {
-                assertEquals("superseded", request(first)?.status)
+                assertEquals("cancellation_pending", request(first)?.status)
                 assertNull(message(first, "butler"))
                 assertEquals("sending", request(second)?.status)
             }
@@ -208,7 +208,7 @@ class LifecycleTest {
             }
         }
         val repository = ButlerRepository(
-            context, database, api, auth, events, settings, enqueueUpload = {}, cancelWork = {},
+            context, database, api, auth, events, settings, enqueueUpload = {}, cancelWork = {}, enqueueCancellation = {},
         )
         val first = repository.queueText("First")
         val fetch = launch { repository.reconcileFromPush(first) { error("Outdated automatic playback") } }
@@ -220,6 +220,68 @@ class LifecycleTest {
         } finally {
             fetch.cancelAndJoin()
         }
+    }
+
+    @Test
+    fun offlineCancellationIsRetriedByIdAndNeverRestartsTheOldUpload() = runBlocking {
+        val queuedUploads = mutableListOf<String>()
+        val queuedCancellations = mutableListOf<String>()
+        val calls = mutableListOf<String>()
+        var online = false
+        val api = object : EmptyButlerApi() {
+            override suspend fun cancel(authorization: String, requestId: String): Response<ButlerResultDto> {
+                calls.add(requestId)
+                if (!online) throw java.io.IOException("offline")
+                return Response.success(ButlerResultDto(
+                    requestId, "cancelled", "text", "talk", java.time.Instant.now().toString(),
+                    changedEntities = listOf(ChangedEntityDto("user_context", "preference-1")),
+                ))
+            }
+        }
+        fun repository() = ButlerRepository(
+            context, database, api, auth, events, settings,
+            enqueueUpload = { queuedUploads.add(it) },
+            cancelWork = {},
+            enqueueCancellation = { queuedCancellations.add(it) },
+        )
+        val original = repository()
+        val first = original.queueText("First")
+        val second = original.queueText("Second")
+        assertEquals(listOf(first, second), queuedUploads)
+        assertEquals(listOf(first), queuedCancellations)
+        assertTrue(runCatching { original.deliverCancellation(first) }.isFailure)
+        assertEquals(listOf(first), database.butlerConversationDao().pendingCancellations())
+
+        queuedUploads.clear()
+        queuedCancellations.clear()
+        val restarted = repository()
+        restarted.recover()
+        assertEquals(listOf(second), queuedUploads)
+        assertEquals(listOf(first), queuedCancellations)
+        restarted.upload(first) // The fake API would fail if the superseded ID reached upload.
+        online = true
+        settingsApi.items = listOf(SavedContextDto("preference-1", "Committed before cancel", true, 1))
+        restarted.deliverCancellation(first)
+        restarted.deliverCancellation(first)
+        assertEquals(listOf(first, first), calls)
+        assertEquals("superseded", database.butlerConversationDao().request(first)?.status)
+        assertTrue(database.butlerConversationDao().pendingCancellations().isEmpty())
+        assertNull(database.butlerConversationDao().message(first, "butler"))
+        assertEquals("preference-1", settings.observeContext().first().single().id)
+    }
+
+    @Test
+    fun completedHistoryIsNotSentForBackendCancellation() = runBlocking {
+        val cancellations = mutableListOf<String>()
+        val repository = ButlerRepository(
+            context, database, EmptyButlerApi(), auth, events, settings,
+            enqueueUpload = {}, cancelWork = {}, enqueueCancellation = { cancellations.add(it) },
+        )
+        val previous = repository.queueText("Finished")
+        database.butlerConversationDao().updateRequest(previous, "completed", null, null)
+        repository.queueText("Next")
+        assertTrue(cancellations.isEmpty())
+        assertEquals("superseded", database.butlerConversationDao().request(previous)?.status)
     }
 
     @Test
@@ -360,6 +422,7 @@ class LifecycleTest {
         override suspend fun text(authorization: String, request: ButlerTextRequestDto): Response<ButlerAcceptedDto> = error("unused")
         override suspend fun audio(authorization: String, requestId: RequestBody, interactionMode: RequestBody, audio: MultipartBody.Part): Response<ButlerAcceptedDto> = error("unused")
         override suspend fun result(authorization: String, requestId: String): Response<ButlerResultDto> = error("unused")
+        override suspend fun cancel(authorization: String, requestId: String): Response<ButlerResultDto> = error("unused")
         override suspend fun responseAudio(authorization: String, requestId: String): Response<ResponseBody> = error("unused")
     }
 

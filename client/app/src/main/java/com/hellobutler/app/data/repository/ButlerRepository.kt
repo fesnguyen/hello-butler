@@ -16,6 +16,7 @@ import com.hellobutler.app.execution.ButlerAudioPlaybackService
 import com.hellobutler.app.execution.ButlerPlayback
 import com.hellobutler.app.sync.cancelButlerWork
 import com.hellobutler.app.sync.ButlerAudioWorker
+import com.hellobutler.app.sync.ButlerCancellationWorker
 import com.hellobutler.app.sync.ButlerNotification
 import com.hellobutler.app.sync.ButlerRequestWorker
 import com.hellobutler.app.sync.ButlerResultWorker
@@ -51,6 +52,7 @@ class ButlerRepository(
     private val settings: UserSettingsRepository,
     private val enqueueUpload: (String) -> Unit = { ButlerRequestWorker.enqueue(context, it) },
     private val cancelWork: (String) -> Unit = { cancelButlerWork(context, it) },
+    private val enqueueCancellation: (String) -> Unit = { ButlerCancellationWorker.enqueue(context, it) },
 ) {
     private val dao = database.butlerConversationDao()
     private val submissionLock = Mutex()
@@ -106,7 +108,8 @@ class ButlerRepository(
                 )
                 dao.supersedeCompletedRequests()
                 for (old in previous) {
-                    dao.upsertRequest(old.copy(status = "superseded", localAudioPath = null, lastError = null))
+                    val status = if (old.status == "completed") "superseded" else "cancellation_pending"
+                    dao.upsertRequest(old.copy(status = status, localAudioPath = null, lastError = null))
                     if (old.status != "completed") dao.updateDelivery(old.requestId, "superseded")
                 }
                 dao.upsertRequest(request)
@@ -116,11 +119,14 @@ class ButlerRepository(
                 ))
                 previous
             }
-            // 2. Dispatch the new upload without waiting for old network calls to stop.
-            enqueueUpload(request.requestId)
+            // 2. Dispatch cancellation and replacement upload as independent work.
             for (old in retired) {
                 pushReconciliations.remove(old.requestId)?.cancel()
                 cancelWork(old.requestId)
+                if (old.status != "completed") enqueueCancellation(old.requestId)
+            }
+            enqueueUpload(request.requestId)
+            for (old in retired) {
                 old.localAudioPath?.let { File(it).delete() }
                 ButlerNotification.dismiss(context, old.requestId)
                 ButlerAudioPlaybackService.cancelAutomaticResponse(context, old.requestId)
@@ -150,11 +156,21 @@ class ButlerRepository(
         }
     }
 
+    /** Delivers one saved cancellation and synchronizes changes that already committed. */
+    suspend fun deliverCancellation(requestId: String) {
+        if (dao.request(requestId)?.status != "cancellation_pending") return
+        val result = authorized { token -> api.cancel(token, requestId) }
+        check(result.requestId == requestId && result.status in setOf("cancelled", "completed"))
+        synchronizeChanges(result)
+        dao.acknowledgeCancellation(requestId)
+    }
+
     suspend fun upload(requestId: String) {
         val request = dao.request(requestId) ?: return
         if (request.status !in setOf("sending", "failed")) return
         events.flushPending()
         try {
+            if (dao.request(requestId)?.status !in setOf("sending", "failed")) return
             val accepted = if (request.inputSource == "audio") {
                 val file = request.localAudioPath?.let(::File)?.takeIf(File::isFile)
                     ?: throw ApiException("Voice recording is unavailable")
@@ -172,6 +188,12 @@ class ButlerRepository(
             submissionLock.withLock {
                 val current = dao.request(requestId)
                 if (current?.status !in setOf("sending", "failed")) return
+                if (accepted.status == "cancelled") {
+                    dao.upsertRequest(request.copy(status = "superseded", localAudioPath = null))
+                    dao.updateDelivery(requestId, "superseded")
+                    request.localAudioPath?.let { File(it).delete() }
+                    return
+                }
                 dao.updateRequest(requestId, "sent", Instant.now().toString(), null)
                 dao.updateDelivery(requestId, "sent")
                 ButlerResultWorker.enqueue(context, accepted.requestId)
@@ -191,12 +213,18 @@ class ButlerRepository(
     /** Applies a result only while its request is current, even if cancellation lost the HTTP race. */
     suspend fun reconcile(requestId: String, onAudioPending: (() -> Unit)? = null): Boolean {
         val request = dao.request(requestId) ?: return true
-        if (request.status in setOf("superseded", "history")) return true
+        if (request.status in setOf("superseded", "cancellation_pending", "history")) return true
         val result = authorized { token -> api.result(token, requestId) }
         submissionLock.withLock {
             val current = dao.request(requestId) ?: return true
-            if (current.status in setOf("superseded", "history")) return true
+            if (current.status in setOf("superseded", "cancellation_pending", "history")) return true
             if (current.status != "completed") {
+                if (result.status == "cancelled") {
+                    dao.upsertRequest(current.copy(status = "superseded", localAudioPath = null))
+                    dao.updateDelivery(requestId, "superseded")
+                    current.localAudioPath?.let { File(it).delete() }
+                    return@withLock
+                }
                 if (result.status in setOf("accepted", "processing")) {
                     dao.updateRequest(requestId, result.status, current.acceptedAt, null)
                     dao.updateDelivery(requestId, "sent")
@@ -352,6 +380,7 @@ class ButlerRepository(
     /** Restores durable work and imports history without reactivating superseded interactions. */
     suspend fun recover() {
         submissionLock.withLock {
+            dao.pendingCancellations().forEach(enqueueCancellation)
             dao.recoverableRequests().forEach { request ->
                 if (request.status in setOf("sending", "failed")) enqueueUpload(request.requestId)
                 else ButlerResultWorker.enqueue(context, request.requestId)
@@ -373,7 +402,7 @@ class ButlerRepository(
             submissionLock.withLock {
                 val local = dao.request(result.requestId)
                 when (local?.status) {
-                    "superseded" -> Unit
+                    "superseded", "cancellation_pending" -> Unit
                     null, "history" -> persistCompleted(
                         local ?: ButlerRequestEntity(
                             result.requestId, result.inputSource, result.interactionMode,

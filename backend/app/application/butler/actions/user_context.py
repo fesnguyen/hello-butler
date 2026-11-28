@@ -53,7 +53,7 @@ class UserContextActions:
             result = ButlerResult(
                 response=canonical_response_from(state), changed_entities=[changed]
             )
-            save_action_result(session, state, result)
+            await save_action_result(session, state, result)
 
         return {"result": result}
 
@@ -117,7 +117,7 @@ class UserContextActions:
             result = ButlerResult(
                 response=canonical_response_from(state), changed_entities=[entity]
             )
-            save_action_result(session, state, result)
+            await save_action_result(session, state, result)
 
         return {"result": result}
 
@@ -175,5 +175,5 @@ class UserContextActions:
             result = ButlerResult(
                 response=canonical_response_from(state), changed_entities=[entity]
             )
-            save_action_result(session, state, result)
+            await save_action_result(session, state, result)
         return {"result": result}

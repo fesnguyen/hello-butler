@@ -38,6 +38,31 @@ class ButlerRequestWorker(appContext: Context, params: WorkerParameters) : Corou
     }
 }
 
+/** Sends durable cancellation independently of the old upload and the replacement request. */
+class ButlerCancellationWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val requestId = inputData.getString(REQUEST_ID) ?: return Result.failure()
+        val container = (applicationContext as ButlerApplication).container
+        if (!container.authRepository.hasSession()) return Result.success()
+        return try {
+            container.butlerRepository.deliverCancellation(requestId)
+            Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            Result.retry()
+        }
+    }
+
+    companion object {
+        fun enqueue(context: Context, requestId: String) {
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                "butler-cancel-$requestId", ExistingWorkPolicy.KEEP, request<ButlerCancellationWorker>(requestId),
+            )
+        }
+    }
+}
+
 class ButlerResultWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
         val requestId = inputData.getString(REQUEST_ID) ?: return Result.failure()

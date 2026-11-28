@@ -77,6 +77,12 @@ interface ButlerConversationDao {
     """)
     suspend fun requestsToSupersede(recentSince: String, playingRequestId: String?): List<ButlerRequestEntity>
 
+    @Query("SELECT requestId FROM butler_requests WHERE status = 'cancellation_pending'")
+    suspend fun pendingCancellations(): List<String>
+
+    @Query("UPDATE butler_requests SET status = 'superseded' WHERE requestId = :requestId AND status = 'cancellation_pending'")
+    suspend fun acknowledgeCancellation(requestId: String)
+
     @Query("UPDATE butler_requests SET status = 'superseded' WHERE status = 'completed'")
     suspend fun supersedeCompletedRequests()
 

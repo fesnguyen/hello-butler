@@ -1,9 +1,11 @@
+from functools import lru_cache
+
 from app.application.butler.requests import ButlerRequestService
 from app.application.butler.service import ButlerService
 from app.application.push import PushService
 from app.application.push.changes import DailyPlanChanges
 from app.application.speech import SpeechService
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.database import AsyncSessionLocal
 from app.infrastructure.ai.kokoro_provider import KokoroButlerVoiceProvider
 from app.infrastructure.ai.openai_provider import (
@@ -53,7 +55,10 @@ def speech_service(settings: Settings) -> SpeechService:
     )
 
 
-def butler_request_service(settings: Settings) -> ButlerRequestService:
+@lru_cache(maxsize=1)
+def butler_request_service() -> ButlerRequestService:
+    """Share request ownership between HTTP handlers and recovery in this process."""
+    settings = get_settings()
     provider = OpenAIButlerProvider(
         api_key=settings.openai_api_key,
         model=settings.openai_model,

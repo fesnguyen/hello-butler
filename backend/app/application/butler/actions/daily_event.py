@@ -61,7 +61,7 @@ class DailyEventActions:
                 response=canonical_response_from(state),
                 changed_entities=[changed],
             )
-            save_action_result(session, state, result)
+            await save_action_result(session, state, result)
 
         return {"result": result}
 
@@ -120,7 +120,7 @@ class DailyEventActions:
                     )
                 ],
             )
-            save_action_result(session, state, result)
+            await save_action_result(session, state, result)
 
         return {"result": result}
 
@@ -141,7 +141,7 @@ class DailyEventActions:
             result = ButlerResult(
                 response=canonical_response_from(state), changed_entities=[changed]
             )
-            save_action_result(session, state, result)
+            await save_action_result(session, state, result)
 
         return {"result": result}
 
@@ -160,7 +160,7 @@ class DailyEventActions:
             result = ButlerResult(
                 response=canonical_response_from(state), changed_entities=[changed]
             )
-            save_action_result(session, state, result)
+            await save_action_result(session, state, result)
 
         return {"result": result}
 
