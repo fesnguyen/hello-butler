@@ -11,7 +11,8 @@ import androidx.work.WorkerParameters
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.hellobutler.app.ButlerApplication
-import com.hellobutler.app.core.AppVisibility
+import com.hellobutler.app.execution.ButlerAudioPlaybackService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class ButlerMessagingService : FirebaseMessagingService() {
@@ -21,19 +22,23 @@ class ButlerMessagingService : FirebaseMessagingService() {
             "butler_request_completed", "butler_request_handling" -> {
                 val requestId = message.data["request_id"] ?: return
                 val app = application as ButlerApplication
-                if (message.data["type"] == "butler_request_completed" &&
-                    app.container.soundVoice.state.value.responses &&
-                    (AppVisibility.isForeground || message.priority == RemoteMessage.PRIORITY_HIGH)) {
-                    // Delivered high-priority FCM is a background FGS exemption. Downgraded pushes use the worker/Listen fallback.
-                    runCatching { com.hellobutler.app.execution.ButlerAudioPlaybackService.play(this, requestId, false, automatic = true) }
-                }
-                if (AppVisibility.isForeground) {
+                val highPriorityCompletion = message.data["type"] == "butler_request_completed" &&
+                    message.priority == RemoteMessage.PRIORITY_HIGH
+                if (highPriorityCompletion) {
+                    // Reconcile first so the playback service can see the completed text and audio state.
                     app.applicationScope.launch {
-                        runCatching {
-                            if (!app.container.butlerRepository.reconcile(requestId)) {
-                                ButlerResultWorker.enqueue(this@ButlerMessagingService, requestId)
+                        try {
+                            val completed = app.container.butlerRepository.reconcileFromPush(requestId) {
+                                if (app.container.soundVoice.state.value.responses) {
+                                    runCatching { ButlerAudioPlaybackService.play(this@ButlerMessagingService, requestId, false, automatic = true) }
+                                }
                             }
-                        }.onFailure { ButlerResultWorker.enqueue(this@ButlerMessagingService, requestId) }
+                            if (!completed) ButlerResultWorker.enqueue(this@ButlerMessagingService, requestId)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            ButlerResultWorker.enqueue(this@ButlerMessagingService, requestId)
+                        }
                     }
                 } else {
                     ButlerResultWorker.enqueue(this, requestId)

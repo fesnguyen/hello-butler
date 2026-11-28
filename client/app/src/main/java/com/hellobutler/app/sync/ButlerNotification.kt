@@ -17,6 +17,11 @@ import com.hellobutler.app.execution.ButlerAudioPlaybackService
 
 object ButlerNotification {
     private const val CHANNEL = "butler_responses"
+    /** Removes presentation for the retired request without touching newer notifications. */
+    fun dismiss(context: Context, requestId: String) {
+        context.getSystemService(NotificationManager::class.java).cancel(requestId.hashCode())
+    }
+
     fun showCompleted(context: Context, result: ButlerResultDto) {
         if (AppVisibility.isForeground || result.responseText.isNullOrBlank()) return
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return

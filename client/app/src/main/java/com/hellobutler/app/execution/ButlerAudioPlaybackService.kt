@@ -112,7 +112,9 @@ class ButlerAudioPlaybackService : Service() {
         if (intent?.action == ACTION_CANCEL_WORKFLOW) {
             intent.getStringExtra(EXTRA_EXECUTION)?.let { id ->
                 container.audioWorkflowScheduler.cancel(id)
-                if (active.id == id) finish(cancel = true)
+                if (active.id == id ||
+                    (active.automatic && id == active.requestId?.let { "response:$it" })
+                ) finish(cancel = true)
             }
             if (active.id == null) stopSelf(startId)
             return true
@@ -318,6 +320,9 @@ class ButlerAudioPlaybackService : Service() {
     /** Checks the canonical event against the execution snapshot before continuing playback. */
     private suspend fun validEvent(execution: AudioExecution): Boolean {
         if (execution.automatic && !container.authRepository.hasSession()) return false
+        if (execution.automatic && execution.requestId?.let {
+            !container.butlerRepository.isCurrentResponse(it)
+        } == true) return false
         val id = execution.eventId ?: return true
         val event = container.database.dailyEventDao().get(id) ?: return false
         return event.matchesExecution(execution)
@@ -432,6 +437,16 @@ class ButlerAudioPlaybackService : Service() {
         /** Creates the shared action that immediately stops the current playback owner. */
         fun stopIntent(context: Context): PendingIntent = PendingIntent.getService(context, 0,
             Intent(context, ButlerAudioPlaybackService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        /** Cancels a superseded automatic response while leaving manual and event playback alone. */
+        fun cancelAutomaticResponse(context: Context, requestId: String) {
+            val container = (context.applicationContext as? ButlerApplication)?.container ?: return
+            val id = "response:$requestId"
+            container.audioWorkflowScheduler.cancel(id)
+            if (ButlerPlayback.state.value.requestId == requestId) {
+                runCatching { cancelIntent(context, id).send() }
+            }
+        }
+
         /** Requests cancellation of whichever execution currently owns playback. */
         fun stop(context: Context) { context.startService(Intent(context, ButlerAudioPlaybackService::class.java).setAction(ACTION_STOP)) }
         /** Starts response playback through the single foreground-service owner. */

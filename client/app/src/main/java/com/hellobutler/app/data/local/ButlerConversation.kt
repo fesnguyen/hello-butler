@@ -66,8 +66,22 @@ interface ButlerConversationDao {
     @Query("SELECT * FROM butler_requests WHERE requestId = :requestId")
     suspend fun request(requestId: String): ButlerRequestEntity?
 
-    @Query("SELECT * FROM butler_requests WHERE status IN ('sending', 'sent', 'processing', 'failed')")
+    @Query("SELECT * FROM butler_requests WHERE status IN ('sending', 'sent', 'accepted', 'processing', 'failed')")
     suspend fun recoverableRequests(): List<ButlerRequestEntity>
+
+    @Query("""
+        SELECT * FROM butler_requests
+        WHERE status IN ('sending', 'sent', 'accepted', 'processing', 'failed')
+           OR (status = 'completed' AND (julianday(createdAt) >= julianday(:recentSince)
+               OR requestId = :playingRequestId))
+    """)
+    suspend fun requestsToSupersede(recentSince: String, playingRequestId: String?): List<ButlerRequestEntity>
+
+    @Query("UPDATE butler_requests SET status = 'superseded' WHERE status = 'completed'")
+    suspend fun supersedeCompletedRequests()
+
+    @Query("SELECT EXISTS(SELECT 1 FROM butler_requests WHERE requestId = :requestId AND status = 'completed')")
+    suspend fun isCompleted(requestId: String): Boolean
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertRequest(request: ButlerRequestEntity)

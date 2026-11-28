@@ -41,12 +41,15 @@ import com.hellobutler.app.execution.SpeechForegroundService
 import com.hellobutler.app.execution.SpeechPlaybackState
 import com.hellobutler.app.execution.ButlerAudioPlaybackService
 import com.hellobutler.app.speech.ButlerAudioRecorder
+import com.hellobutler.app.speech.shouldDiscardVoiceCapture
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,6 +75,7 @@ fun MainScreen(
     val recorder = remember { ButlerAudioRecorder(context) }
     val listeningTone = remember { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 45) }
     var captureStartJob by remember { mutableStateOf<Job?>(null) }
+    var captureValidationJob by remember { mutableStateOf<Job?>(null) }
     var capturePending by remember { mutableStateOf(false) }
     var captureStartedAtMillis by remember { mutableLongStateOf(0L) }
     var selectedEvent by remember { mutableStateOf<DailyEventEntity?>(null) }
@@ -95,8 +99,9 @@ fun MainScreen(
     DisposableEffect(Unit) {
         onDispose {
             captureStartJob?.cancel()
+            captureValidationJob?.cancel()
             recorder.cancel()
-            if (tapTalkSession) viewModel.cancelRecording()
+            if (viewModel.state.value.recording || tapTalkSession) viewModel.cancelRecording()
             listeningTone.release()
         }
     }
@@ -111,12 +116,12 @@ fun MainScreen(
         }
     }
 
-    fun startCapture(mode: CaptureMode) {
+    fun startCapture(mode: CaptureMode): Boolean {
         viewModel.openConversation()
-        if (state.recording || capturePending) return
+        if (viewModel.state.value.recording || capturePending || captureValidationJob != null) return false
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            return
+            return false
         }
         capturePending = true
         captureStartJob = scope.launch {
@@ -136,6 +141,7 @@ fun MainScreen(
                 },
             )
         }
+        return true
     }
 
     fun finishCapture() {
@@ -154,12 +160,38 @@ fun MainScreen(
             viewModel.cancelRecording()
             return
         }
-        viewModel.finishRecording(recorder.stop())
+        val recording = recorder.stop()
+        if (recording == null) {
+            viewModel.finishRecording(null)
+            return
+        }
+        captureValidationJob = scope.launch {
+            var handedOff = false
+            try {
+                if (withTimeoutOrNull(10_000) { recorder.containsSpeech(recording) } == true) {
+                    viewModel.finishRecording(recording)
+                    handedOff = true
+                } else {
+                    viewModel.cancelRecording()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                viewModel.captureError("I couldn't check that recording. Please try again.")
+            } finally {
+                if (!handedOff) recording.delete()
+                captureValidationJob = null
+            }
+        }.also { job ->
+            // A cancelled composition scope may never enter the coroutine body.
+            job.invokeOnCompletion { if (job.isCancelled) recording.delete() }
+        }
     }
 
-    fun cancelTapTalk() {
+    fun cancelCapture() {
         captureStartJob?.cancel()
         captureStartJob = null
+        captureValidationJob?.cancel()
         capturePending = false
         captureStartedAtMillis = 0L
         recorder.cancel()
@@ -179,12 +211,14 @@ fun MainScreen(
         }
     }
     LaunchedEffect(state.overlayVisible) {
-        if (!state.overlayVisible && tapTalkSession) {
-            cancelTapTalk()
+        if (!state.overlayVisible && (tapTalkSession || capturePending || captureStartedAtMillis != 0L || captureValidationJob != null)) {
+            cancelCapture()
             viewModel.dismissOverlay()
         }
     }
-    val cancelOnBackground by rememberUpdatedState { if (tapTalkSession) cancelTapTalk() }
+    val cancelOnBackground by rememberUpdatedState {
+        if (tapTalkSession || capturePending || captureStartedAtMillis != 0L || captureValidationJob != null) cancelCapture()
+    }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) cancelOnBackground()
@@ -221,8 +255,8 @@ fun MainScreen(
                 Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (capturePending) "Starting Talk…" else "Listening…", Modifier.weight(1f))
-                        TextButton(onClick = ::cancelTapTalk) { Text("Cancel") }
-                        Button(enabled = state.recording, onClick = { finishCapture(); tapTalkSession = false }) { Text("Send") }
+                        TextButton(onClick = ::cancelCapture) { Text("Cancel") }
+                        Button(enabled = state.recording && captureValidationJob == null, onClick = { finishCapture(); tapTalkSession = false }) { Text("Send") }
                     }
                 }
             } else {
@@ -232,6 +266,7 @@ fun MainScreen(
                     recording = state.recording,
                     onVoicePressed = ::startCapture,
                     onVoiceReleased = ::finishCapture,
+                    onVoiceCancelled = ::cancelCapture,
                     onText = viewModel::openTextComposer,
                 )
             }
@@ -311,7 +346,7 @@ fun MainScreen(
                         onSendText = viewModel::sendText,
                         onPlay = { requestId, private -> ButlerAudioPlaybackService.play(context, requestId, private) },
                         onStop = { ButlerAudioPlaybackService.stop(context) },
-                        onClose = { if (tapTalkSession) cancelTapTalk(); viewModel.dismissOverlay() },
+                        onClose = { cancelCapture(); viewModel.dismissOverlay() },
                         modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
