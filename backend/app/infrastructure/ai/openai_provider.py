@@ -1,3 +1,5 @@
+"""Send Butler requests to OpenAI and handle audio and structured responses."""
+
 from __future__ import annotations
 
 import asyncio
@@ -26,12 +28,7 @@ from app.application.planning.contracts import (
     PlannedDayProposal,
 )
 
-from .prompts import (
-    BUTLER_INTERACTION_INSTRUCTIONS,
-    DAY_PLANNING_INSTRUCTIONS,
-    GOOD_NIGHT_SUMMARY_INSTRUCTIONS,
-    MORNING_BRIEF_INSTRUCTIONS,
-)
+from . import context_builder
 
 logger = logging.getLogger(__name__)
 ModelT = TypeVar("ModelT", bound=BaseModel)
@@ -109,23 +106,21 @@ class OpenAIButlerProvider:
         context: ButlerContext,
         request_id: uuid.UUID | None = None,
     ) -> ButlerInteractionProposal:
+        """Send a typed or original-audio interaction and return the proposed action."""
         if self._client is None:
             raise ButlerAIUnavailableError("OpenAI API key is not configured")
-        payload: dict[str, object] = {
-            "interaction_mode": interaction_mode,
-            "now": now,
-            "timezone": timezone,
-            "context": context.model_dump(mode="json"),
-            "output_schema": ButlerInteractionProposal.model_json_schema(),
-        }
         if audio_path is None and message is None:
             raise ButlerAIUnavailableError("Butler provider received no input")
 
+        instructions, payload = context_builder.interaction(
+            message=message,
+            interaction_mode=interaction_mode,
+            now=now,
+            timezone=timezone,
+            context=context,
+        )
         content: list[dict[str, object]] = [
-            {
-                "type": "text",
-                "text": json.dumps({"message": message, **payload}, ensure_ascii=True),
-            }
+            {"type": "text", "text": json.dumps(payload, ensure_ascii=True)}
         ]
         input_bytes = 0
         if audio_path is not None:
@@ -152,7 +147,7 @@ class OpenAIButlerProvider:
             input_bytes,
         )
         try:
-            proposal = await self._chat_interaction(content, model=model)
+            proposal = await self._chat_interaction(content, model=model, instructions=instructions)
             logger.info(
                 "Butler interaction completed request_id=%s api=chat_completions model=%s "
                 "elapsed_ms=%d action=%s intent=%s",
@@ -181,7 +176,7 @@ class OpenAIButlerProvider:
             raise ButlerAIUnavailableError("Multimodal AI provider request failed") from exc
 
     async def _chat_interaction(
-        self, content: list[dict[str, object]], *, model: str
+        self, content: list[dict[str, object]], *, model: str, instructions: str
     ) -> ButlerInteractionProposal:
         if self._client is None:
             raise ButlerAIUnavailableError("OpenAI API key is not configured")
@@ -190,7 +185,7 @@ class OpenAIButlerProvider:
             messages=cast(
                 Any,
                 [
-                    {"role": "system", "content": BUTLER_INTERACTION_INSTRUCTIONS},
+                    {"role": "system", "content": instructions},
                     {"role": "user", "content": content},
                 ],
             ),
@@ -324,38 +319,35 @@ class OpenAIButlerProvider:
             return source.read(size)
 
     async def plan_day(self, planning_input: DayPlanningInput) -> PlannedDayProposal:
+        """Request a structured proposal for the target day."""
         return await self._parse(
-            instructions=DAY_PLANNING_INSTRUCTIONS,
-            payload=planning_input.model_dump(mode="json"),
+            *context_builder.daily_plan(planning_input),
             text_format=PlannedDayProposal,
         )
 
     async def compose_morning_brief(
         self, planning_input: DayPlanningInput, final_events: list[dict[str, object]]
     ) -> MorningBriefDraft:
+        """Request narration from the final schedule after planning validation."""
         return await self._parse(
-            instructions=MORNING_BRIEF_INSTRUCTIONS,
-            payload={
-                "planning_input": planning_input.model_dump(mode="json"),
-                "final_events": final_events,
-            },
+            *context_builder.morning_brief(planning_input, final_events),
             text_format=MorningBriefDraft,
         )
 
     async def compose_good_night_summary(
         self, summary_input: GoodNightSummaryInput
     ) -> GoodNightSummaryDraft:
+        """Request an evening summary of actual outcomes and relevant next-day context."""
         return await self._parse(
-            instructions=GOOD_NIGHT_SUMMARY_INSTRUCTIONS,
-            payload=summary_input.model_dump(mode="json"),
+            *context_builder.good_night_summary(summary_input),
             text_format=GoodNightSummaryDraft,
         )
 
     async def _parse(
         self,
-        *,
         instructions: str,
         payload: object,
+        *,
         text_format: type[ModelT],
     ) -> ModelT:
         if self._client is None:

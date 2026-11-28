@@ -8,6 +8,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import BaseModel, Field, field_validator
 
 EventType = Literal[
+    "morning_brief",
     "wake_up",
     "routine",
     "work",

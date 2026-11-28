@@ -175,6 +175,10 @@ Daily Plan / Daily Event lifecycle remains authoritative. Upcoming Events are de
 
 Upcoming Events are one planning input among routines, preferences, constraints, existing events, and other context. Mutations resolve to underlying User Context and distinguish occurrence-level exceptions from recurring-rule changes.
 
+Each prepared plan contains one spoken Morning Brief covering wake-up, the briefing, and ordinary morning preparation. It starts before any other timed activity. Breakfast normally follows, with explicitly requested activities allowed in between. The planning instructions use the user's routines and commitments to propose times and discourage redundant generic morning preparation.
+
+`DayPlanningService.prepare()` loads the target day's context and user-owned events, requests a plan, and filters out proposed Morning Brief and wake-up rows. It keeps user-owned commitments in place and moves a flexible brief earlier when needed. If the first activity starts at midnight or the brief's fixed time conflicts with an earlier activity, preparation reports a validation error and leaves the saved schedule intact. The service composes the narration from the resulting activity list, then verifies the protected events again and saves the schedule and brief in one transaction. Regeneration reuses the canonical planner row or a user-edited Morning Brief of the same event type, preserving its identity and saved time while refreshing its narration.
+
 Morning Brief and Good Night Summary use the shared TTS service. Ordinary Butler responses remain silent until client playback is selected.
 
 ---
@@ -535,9 +539,21 @@ Shared TTS asynchronously
 
 The request is marked `completed` and its completion push is sent before `SpeechService.generate` begins. Maintenance recovers pending or stale speech tasks after restart. A pending event audio request returns 404 until the authenticated Ogg/Opus asset is ready.
 
-### Phase 2 narration and stable temporal context
+### AI context and narration
 
-Actual planning loaders supply aware local `now` in DayPlanningInput and GoodNightSummaryInput. Morning Brief/Good Night prompts require substantive openings because Android supplies prerecorded greetings. Draft validators remove known English opening greeting prefixes without stripping meaningful Butler transitions.
+`ButlerContextLoader` and the planning services load authoritative application data. `infrastructure/ai/context_builder.py` assembles trusted instructions and the runtime data for each operation. `openai_provider.py` sends the request, handles original audio for Chat Completions, and parses structured outputs from Chat Completions or the Responses API. Application services validate proposals and own all state changes.
+
+Edit instructions in `infrastructure/ai/instructions/` by responsibility.
+
+| File | Rules and temporal perspective |
+| --- | --- |
+| `interaction.py` | Butler intent, actions, conversation continuity, and responses at the actual interaction time. |
+| `temporal.py` | Shared date, time, recurrence, and context validity rules used by interaction and daily planning. |
+| `daily_planning.py` | Event selection, scheduling priorities, and the morning sequence for the target date. Planning also receives actual local generation time as `now`. |
+| `morning_brief.py` | Spoken narration from the final activity list, timezone, and target delivery date. The delivery date is the narration's `today`, including for briefs prepared the previous evening. |
+| `good_night_summary.py` | Spoken review of actual event outcomes from the summary date, using local `now` and the supplied tomorrow date and context. |
+
+Both narration instruction sets require substantive openings because Android supplies prerecorded greetings. Draft validators remove known English opening greeting prefixes while preserving meaningful Butler transitions.
 
 `context_temporal.normalize_context_period()` guards Butler context actions, direct Notes & Preferences saves and Upcoming rule mutations. Shared interaction/planning prompts require explicit dated content including years, consistent structured fields, inclusive N-day periods, preserved recurrence, bounded temporary preferences and no reanchoring of existing resolved dates. Known relative dates/times and English calendar ranges are normalized; ambiguous/contradictory forms reject persistence. Direct-save retries preserve the original resolved anchor. Preferences/notes may retain validity periods or recurrence but remain nonactionable. There is no general-purpose date parser, blind historical rewrite, or schema migration; broader language resolution remains the model's responsibility under supplied local datetime/timezone.
 
