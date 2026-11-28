@@ -1,6 +1,7 @@
 """SQLite lifecycle regressions; PostgreSQL locking and real FCM need device/integration QA."""
 
 import asyncio
+import json
 import tempfile
 import unittest
 import uuid
@@ -19,14 +20,17 @@ from app.application.planning.contracts import (
     GoodNightSummaryDraft,
     MorningBriefDraft,
     PlannedDayProposal,
+    ProposedDailyEvent,
 )
 from app.application.planning.evening import EveningPreparationService
-from app.application.planning.service import DayPlanningService
+from app.application.planning.service import DayPlanningService, PlanningValidationError
 from app.application.push.changes import DailyPlanChanges
 from app.application.push.service import PushService
 from app.application.sync.contracts import DailyEventMutation, EventSyncOperation
 from app.application.sync.service import DailyEventSyncService
 from app.core.config import Settings
+from app.infrastructure.ai.instructions.interaction import BUTLER_INTERACTION_INSTRUCTIONS
+from app.infrastructure.ai.instructions.temporal import TEMPORAL_CONTEXT_INSTRUCTIONS
 from app.infrastructure.ai.openai_provider import OpenAIButlerProvider
 from app.infrastructure.db.base import Base
 from app.infrastructure.db.models import (
@@ -303,6 +307,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
                 )
                 source = Path(self.directory.name) / "input.ogg"
                 source.write_bytes(b"OggS" + b"0" * 24 + b"OpusHead")
+                before = datetime.now(self.settings.timezone)
                 with patch.object(ai, "_wav_audio", AsyncMock(return_value=b"input-wav")) as decode:
                     result = await service.handle(
                         user_id=self.user,
@@ -316,6 +321,39 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
                     self.settings.butler_audio_model if has_audio else self.settings.openai_model,
                 )
                 self.assertEqual(decode.await_count, int(has_audio))
+                request = create.await_args.kwargs
+                system, user = request["messages"]
+                self.assertEqual(
+                    system,
+                    {
+                        "role": "system",
+                        "content": (
+                            f"{BUTLER_INTERACTION_INSTRUCTIONS}\n\n{TEMPORAL_CONTEXT_INSTRUCTIONS}"
+                        ),
+                    },
+                )
+                self.assertEqual(user["role"], "user")
+                payload = json.loads(user["content"][0]["text"])
+                self.assertEqual(payload["message"], None if has_audio else utterance)
+                self.assertEqual(payload["timezone"], self.settings.butler_default_timezone)
+                interaction_time = datetime.fromisoformat(payload["now"])
+                self.assertEqual(interaction_time.utcoffset(), before.utcoffset())
+                self.assertLessEqual(before, interaction_time)
+                self.assertLessEqual(interaction_time, datetime.now(self.settings.timezone))
+                schema = ButlerInteractionProposal.model_json_schema()
+                self.assertEqual(payload["output_schema"], schema)
+                self.assertEqual(request["tools"][0]["function"]["parameters"], schema)
+                self.assertEqual(
+                    user["content"][1:],
+                    [
+                        {
+                            "type": "input_audio",
+                            "input_audio": {"data": "aW5wdXQtd2F2", "format": "wav"},
+                        }
+                    ]
+                    if has_audio
+                    else [],
+                )
                 self.assertEqual(
                     (result.user_message_text, result.response), (utterance, canonical)
                 )
@@ -436,6 +474,141 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 (event.origin, event.planner_key, event.status), ("user", None, "skipped")
             )
+
+    async def test_morning_brief_is_spoken_and_unique_across_regeneration(self):
+        ai = self.planner_ai()
+        ai.plan_day.return_value = PlannedDayProposal(
+            morning_brief_time=time(8),
+            events=[
+                ProposedDailyEvent(
+                    title=title, event_type=kind, start_time=time(hour), scheduled_precision="exact"
+                )
+                for title, kind, hour in (
+                    ("Generated duplicate", "morning_brief", 6),
+                    ("Wake up", "wake_up", 6),
+                    ("Breakfast", "meal", 7),
+                    ("Start working", "work", 8),
+                )
+            ],
+        )
+        planner = DayPlanningService(self.settings, self.sessions, ai, self.changes)
+        prepared = await planner.prepare(self.user, self.today)
+        brief = prepared.events[0]
+        self.assertEqual(
+            [(event.title, event.start_time) for event in prepared.events],
+            [("Morning Brief", time(6, 59)), ("Breakfast", time(7)), ("Start working", time(8))],
+        )
+        async with self.sessions() as session, session.begin():
+            row = await session.get(DailyEventModel, brief.id)
+            self.assertEqual(
+                (row.planner_key, row.event_type, row.speak_aloud, row.sort_order),
+                ("morning_brief", "morning_brief", True, 0),
+            )
+            stale_id = uuid.uuid4()
+            session.add(
+                DailyEventModel(
+                    id=stale_id,
+                    daily_plan_id=prepared.plan_id,
+                    user_id=self.user,
+                    event_date=self.today,
+                    title="Old silent brief",
+                    event_type="morning_brief",
+                    origin="planner",
+                    planner_key="planned_999",
+                )
+            )
+
+        regenerated = await planner.prepare(self.user, self.today)
+        self.assertEqual(regenerated.events, prepared.events)
+        async with self.sessions() as session:
+            self.assertIsNone(await session.get(DailyEventModel, stale_id))
+            row = await session.get(DailyEventModel, brief.id)
+            self.assertEqual(row.version, 1)
+        _, narration_events = ai.compose_morning_brief.await_args.args
+        self.assertEqual(
+            [event["title"] for event in narration_events], ["Breakfast", "Start working"]
+        )
+
+    async def test_requested_morning_activity_can_precede_breakfast(self):
+        exercise = self.operation(hour=6)
+        await self.sync.apply(self.user, [exercise])
+        ai = self.planner_ai()
+        ai.plan_day.return_value = PlannedDayProposal(
+            morning_brief_time=time(6, 30),
+            events=[
+                ProposedDailyEvent(
+                    title="Breakfast",
+                    event_type="meal",
+                    start_time=time(7),
+                    scheduled_precision="exact",
+                )
+            ],
+        )
+        planner = DayPlanningService(self.settings, self.sessions, ai, self.changes)
+        result = await planner.prepare(self.user, self.today)
+        self.assertEqual(
+            [(event.title, event.start_time) for event in result.events],
+            [("Morning Brief", time(5, 59)), ("Exercise", time(6)), ("Breakfast", time(7))],
+        )
+        self.assertEqual(result.events[1].id, exercise.event_id)
+
+    async def test_user_retimed_morning_brief_is_reused(self):
+        ai = self.planner_ai()
+        planner = DayPlanningService(self.settings, self.sessions, ai, self.changes)
+        original = (await planner.prepare(self.user, self.today)).events[0]
+        edit = self.operation("edit", event_id=original.id, version=1, hour=5)
+        edit.event.title = "My morning briefing"
+        edit.event.event_type = "morning_brief"
+        await self.sync.apply(self.user, [edit])
+        result = await planner.prepare(self.user, self.today)
+        self.assertEqual(len(result.events), 1)
+        self.assertEqual(result.events[0].id, original.id)
+        self.assertEqual(result.events[0].start_time, time(5))
+        self.assertEqual(result.events[0].origin, "user")
+        async with self.sessions() as session:
+            row = await session.get(DailyEventModel, original.id)
+            self.assertEqual(row.title, "My morning briefing")
+            self.assertTrue(row.speak_aloud)
+
+        earlier = self.operation(hour=4)
+        await self.sync.apply(self.user, [earlier])
+        with self.assertRaisesRegex(PlanningValidationError, "before the first scheduled activity"):
+            await planner.prepare(self.user, self.today)
+        async with self.sessions() as session:
+            row = await session.get(DailyEventModel, original.id)
+            self.assertEqual(row.start_time, time(5))
+            row = await session.get(DailyEventModel, earlier.event_id)
+            self.assertEqual(row.start_time, time(4))
+
+    async def test_midnight_commitment_reports_conflict_without_mutating_plan(self):
+        commitment = self.operation(hour=0)
+        await self.sync.apply(self.user, [commitment])
+        ai = self.planner_ai()
+        planner = DayPlanningService(self.settings, self.sessions, ai, self.changes)
+        with self.assertRaisesRegex(PlanningValidationError, "before the first scheduled activity"):
+            await planner.prepare(self.user, self.today)
+        ai.compose_morning_brief.assert_not_awaited()
+        async with self.sessions() as session:
+            rows = (await session.scalars(select(DailyEventModel))).all()
+            self.assertEqual(
+                [(row.id, row.start_time) for row in rows], [(commitment.event_id, time.min)]
+            )
+
+    async def test_planning_rechecks_events_changed_during_narration(self):
+        ai = self.planner_ai()
+        commitment = self.operation(hour=5)
+
+        async def compose(*_):
+            await self.sync.apply(self.user, [commitment])
+            return MorningBriefDraft(content="Your prepared morning.")
+
+        ai.compose_morning_brief.side_effect = compose
+        planner = DayPlanningService(self.settings, self.sessions, ai, self.changes)
+        with self.assertRaisesRegex(PlanningValidationError, "changed during planning"):
+            await planner.prepare(self.user, self.today)
+        async with self.sessions() as session:
+            rows = (await session.scalars(select(DailyEventModel))).all()
+            self.assertEqual([row.id for row in rows], [commitment.event_id])
 
     async def test_every_direct_mutation_publishes_after_commit(self):
         created = self.operation()

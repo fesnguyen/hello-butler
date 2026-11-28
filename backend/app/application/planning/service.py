@@ -1,10 +1,12 @@
+"""Generate, validate, and persist the schedule and spoken Morning Brief for a day."""
+
 from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
 from datetime import date, datetime, time
 
-from sqlalchemy import or_, select
+from sqlalchemy import Select, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -27,10 +29,12 @@ from app.infrastructure.db.models import DailyEventModel, DailyPlanModel, UserCo
 
 
 class PlanningValidationError(ValueError):
-    pass
+    """A plan cannot be prepared without violating a scheduling requirement."""
 
 
 class DayPlanningService:
+    """Turn an AI proposal into a persisted plan while protecting user-owned events."""
+
     def __init__(
         self,
         settings: Settings,
@@ -38,6 +42,7 @@ class DayPlanningService:
         ai_provider: DayPlanningAIProvider,
         changes: DailyPlanChanges,
     ) -> None:
+        """Wire the existing data, AI, and plan-change boundaries for preparation."""
         self._settings = settings
         self._session_factory = session_factory
         self._ai = ai_provider
@@ -49,27 +54,36 @@ class DayPlanningService:
         target_date: date,
         morning_brief_time: time | None = None,
     ) -> PreparedDayResult:
+        """Prepare the target day and regenerate its narration from the validated schedule."""
+        # 1. Load the planning context and request a proposal.
         async with self._session_factory() as session, session.begin():
             await consume_credits(session, user_id, self._settings.butler_reasoning_credit_cost)
         planning_input = await self._load_input(user_id, target_date)
         proposal = await self._ai.plan_day(planning_input)
-        proposed = self._normalize(proposal, planning_input.known_events)
-        final_for_brief = [
-            event.model_dump(mode="json")
-            for event in sorted(
-                [*planning_input.known_events, *[self._known(event) for event in proposed]],
-                key=lambda event: DayPlanningService._time_sort_key(event.start_time),
-            )
+        # 2. Resolve the schedule before asking for narration.
+        known_events = [
+            event for event in planning_input.known_events if event.event_type != "morning_brief"
         ]
-        brief = await self._ai.compose_morning_brief(planning_input, final_for_brief)
-        brief_time = (
-            morning_brief_time
-            or proposal.morning_brief_time
-            or self._settings.morning_brief_default_time
+        proposed = self._normalize(proposal, known_events)
+        final_events = sorted(
+            [*known_events, *(self._known(event) for event in proposed)],
+            key=lambda event: self._time_sort_key(event.start_time),
         )
-        return await self._persist(user_id, target_date, proposed, brief.content, brief_time)
+        brief_time = self._brief_time(
+            planning_input.known_events,
+            final_events,
+            morning_brief_time,
+            proposal.morning_brief_time,
+        )
+        final_for_brief = [event.model_dump(mode="json") for event in final_events]
+        brief = await self._ai.compose_morning_brief(planning_input, final_for_brief)
+        # 3. Commit the validated schedule and its spoken brief together.
+        return await self._persist(
+            user_id, target_date, proposed, brief.content, brief_time, planning_input.known_events
+        )
 
     async def _load_input(self, user_id: uuid.UUID, target_date: date) -> DayPlanningInput:
+        """Load the active context and user-owned events that planning must consider."""
         async with self._session_factory() as session:
             context_result = await session.execute(
                 select(UserContextEntryModel)
@@ -89,22 +103,15 @@ class DayPlanningService:
                 .order_by(UserContextEntryModel.created_at.desc())
                 .limit(self._settings.butler_user_context_limit)
             )
-            event_result = await session.execute(
-                select(DailyEventModel)
-                .where(
-                    DailyEventModel.user_id == user_id,
-                    DailyEventModel.event_date == target_date,
-                    DailyEventModel.deleted_at.is_(None),
-                    DailyEventModel.origin != "planner",
-                )
-                .order_by(
-                    DailyEventModel.start_time.is_(None),
-                    DailyEventModel.start_time,
-                    DailyEventModel.sort_order,
-                )
-            )
             contexts = context_result.scalars().all()
-            known = event_result.scalars().all()
+            known = (
+                await session.scalars(
+                    self._day_events(user_id, target_date).where(
+                        DailyEventModel.deleted_at.is_(None),
+                        DailyEventModel.origin != "planner",
+                    )
+                )
+            ).all()
 
         return DayPlanningInput(
             now=datetime.now(self._settings.timezone),
@@ -138,20 +145,70 @@ class DayPlanningService:
         )
 
     @staticmethod
-    def _time_sort_key(value: time | None) -> tuple[bool, int]:
-        """Return a tuple suitable for sorting times, with None values considered last."""
-        if value is None:
-            return True, 24 * 60 * 60
+    def _day_events(user_id: uuid.UUID, target_date: date) -> Select[tuple[DailyEventModel]]:
+        """Select the day's saved events in stable schedule order."""
+        return (
+            select(DailyEventModel)
+            .where(
+                DailyEventModel.user_id == user_id,
+                DailyEventModel.event_date == target_date,
+            )
+            .order_by(
+                DailyEventModel.start_time.is_(None),
+                DailyEventModel.start_time,
+                DailyEventModel.sort_order,
+                DailyEventModel.id,
+            )
+        )
 
-        return False, value.hour * 3600 + value.minute * 60 + value.second
+    @staticmethod
+    def _time_sort_key(value: time | None) -> tuple[bool, time]:
+        """Sort local wall times, leaving unscheduled activities at the end."""
+        return value is None, value.replace(tzinfo=None) if value is not None else time.max
+
+    def _brief_time(
+        self,
+        known_events: Sequence[PlanningKnownEvent],
+        final_events: Sequence[PlanningKnownEvent],
+        override: time | None,
+        proposed: time | None,
+    ) -> time:
+        """Place the brief before the first timed activity or report a fixed-time conflict."""
+        existing = [event for event in known_events if event.event_type == "morning_brief"]
+        if len(existing) > 1:
+            raise PlanningValidationError("Multiple user-owned Morning Brief events exist")
+        saved_time = existing[0].start_time if existing else None
+        if saved_time is not None and override is not None and saved_time != override:
+            raise PlanningValidationError("Morning Brief override conflicts with its saved time")
+        fixed_time = saved_time or override
+        preferred = (fixed_time or proposed or self._settings.morning_brief_default_time).replace(
+            tzinfo=None
+        )
+        first = next(
+            (event.start_time for event in final_events if event.start_time is not None), None
+        )
+        if first is None or preferred < first.replace(tzinfo=None):
+            return preferred
+        if fixed_time is not None or first.replace(tzinfo=None) == time.min:
+            raise PlanningValidationError(
+                "Morning Brief must be before the first scheduled activity"
+            )
+
+        # Move only the flexible brief when a protected or proposed activity starts earlier.
+        minute = max(first.hour * 60 + first.minute - 1, 0)
+        return time(minute // 60, minute % 60)
 
     @staticmethod
     def _normalize(
         proposal: PlannedDayProposal,
         known_events: Sequence[PlanningKnownEvent],
     ) -> list[ProposedDailyEvent]:
+        """Keep ordinary AI proposals that are valid and leave protected events in place."""
         events: list[ProposedDailyEvent] = []
         for event in proposal.events:
+            # The brief owns wake-up. Accept these model outputs only so we can discard them.
+            if event.event_type in ("morning_brief", "wake_up"):
+                continue
             if event.start_time is None:
                 if event.end_time is not None:
                     raise PlanningValidationError("An unscheduled event cannot have an end time")
@@ -176,6 +233,7 @@ class DayPlanningService:
         proposed: ProposedDailyEvent,
         known_events: Sequence[PlanningKnownEvent],
     ) -> bool:
+        """Check whether a proposed event conflicts with a protected time window."""
         proposed_bounds = DayPlanningService._bounds(
             proposed.start_time, proposed.end_time, proposed.duration_minutes
         )
@@ -197,6 +255,7 @@ class DayPlanningService:
     def _bounds(
         start: time | None, end: time | None, duration_minutes: int | None
     ) -> tuple[int, int] | None:
+        """Estimate an event's minute range for overlap checks."""
         if start is None:
             return None
         start_minutes = start.hour * 60 + start.minute
@@ -211,8 +270,11 @@ class DayPlanningService:
         proposed: Sequence[ProposedDailyEvent],
         brief_content: str,
         brief_time: time,
+        known_events: Sequence[PlanningKnownEvent],
     ) -> PreparedDayResult:
+        """Replace planner-owned events and reuse or create the single canonical brief."""
         async with self._changes.transaction(user_id) as session:
+            # 1. Recheck commitments after the AI calls so stale proposals cannot overwrite them.
             await session.execute(
                 insert(DailyPlanModel)
                 .values(id=uuid.uuid4(), user_id=user_id, plan_date=target_date, status="planned")
@@ -228,23 +290,26 @@ class DayPlanningService:
                     .with_for_update()
                 )
             ).scalar_one()
+            rows = (
+                await session.scalars(self._day_events(user_id, target_date).with_for_update())
+            ).all()
+            protected = [row for row in rows if row.origin != "planner" and row.deleted_at is None]
+            if [self._known_model(row) for row in protected] != list(known_events):
+                raise PlanningValidationError(
+                    "Scheduled activities changed during planning. Retry."
+                )
             plan.deleted_at = None
             plan.status = "planned"
-            generated = list(
-                (
-                    await session.execute(
-                        select(DailyEventModel).where(
-                            DailyEventModel.user_id == user_id,
-                            DailyEventModel.event_date == target_date,
-                            DailyEventModel.origin == "planner",
-                            DailyEventModel.deleted_at.is_(None),
-                        )
-                    )
-                ).scalars()
-            )
+            generated = [row for row in rows if row.origin == "planner"]
             by_key = {event.planner_key: event for event in generated if event.planner_key}
+            saved_brief = next(
+                (row for row in protected if row.event_type == "morning_brief"), None
+            )
+            # 2. Reuse ordinary planner slots and remove stale rows, including legacy duplicates.
             desired = [(f"planned_{index:03d}", event) for index, event in enumerate(proposed)]
-            desired_keys = {key for key, _ in desired} | {"morning_brief"}
+            desired_keys = {key for key, _ in desired}
+            if saved_brief is None:
+                desired_keys.add("morning_brief")
             for stale in generated:
                 if stale.planner_key not in desired_keys:
                     await session.delete(stale)
@@ -264,9 +329,11 @@ class DayPlanningService:
                         planner_key=key,
                     )
                 self._apply(row, plan.id, event, sort_order, row in generated)
+                row.deleted_at = None
                 session.add(row)
 
-            brief = by_key.get("morning_brief")
+            # 3. Keep a user-edited brief's identity and schedule across regeneration.
+            brief = saved_brief or by_key.get("morning_brief")
             brief_exists = brief is not None
             if brief is None:
                 brief = DailyEventModel(
@@ -280,29 +347,25 @@ class DayPlanningService:
                     origin="planner",
                     planner_key="morning_brief",
                 )
-            brief_changed = brief_exists and (
-                brief.start_time != brief_time
-                or brief.content != brief_content
-                or brief.status != "planned"
-                or not brief.speak_aloud
-            )
+            if saved_brief is None:
+                brief.title = "Morning Brief"
+                brief.description = "Butler's prepared introduction to your day"
+                brief.event_type = "morning_brief"
+                brief.status = "planned"
+                brief.end_time = None
+                brief.duration_minutes = None
+                brief.reminder_minutes_before = None
             brief.daily_plan_id = plan.id
-            brief.title = "Morning Brief"
-            brief.description = "Butler's prepared introduction to your day"
-            brief.event_type = "morning_brief"
-            brief.status = "planned"
+            brief.deleted_at = None
             brief.start_time = brief_time
-            brief.end_time = None
-            brief.duration_minutes = None
             brief.scheduled_precision = "exact"
             brief.content = brief_content
-            brief.reminder_minutes_before = None
             brief.speak_aloud = True
             brief.sort_order = 0
-            brief.origin = "planner"
-            brief.version = (
-                (brief.version + 1 if brief_changed else brief.version) if brief_exists else 1
-            )
+            if not brief_exists:
+                brief.version = 1
+            elif session.is_modified(brief):
+                brief.version += 1
             session.add(brief)
             await session.flush()
             final_rows = list(
@@ -347,6 +410,7 @@ class DayPlanningService:
         sort_order: int,
         existing: bool,
     ) -> None:
+        """Write a normalized ordinary event into its planner-owned slot."""
         desired = (
             plan_id,
             event.title,
@@ -393,14 +457,19 @@ class DayPlanningService:
         row.speak_aloud = False
         row.sort_order = sort_order
         row.origin = "planner"
-        row.version = (row.version + 1 if current != desired else row.version) if existing else 1
+        if existing and (current != desired or row.deleted_at is not None):
+            row.version += 1
+        elif not existing:
+            row.version = 1
 
     @staticmethod
     def _known(event: ProposedDailyEvent) -> PlanningKnownEvent:
+        """Project a generated event into the Brief's schedule context."""
         return PlanningKnownEvent(**event.model_dump(), origin="planner")
 
     @staticmethod
     def _known_model(row: DailyEventModel) -> PlanningKnownEvent:
+        """Project a saved event into the planning input contract."""
         return PlanningKnownEvent(
             id=row.id,
             title=row.title,
