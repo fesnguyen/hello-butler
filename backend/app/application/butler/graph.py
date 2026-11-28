@@ -4,6 +4,7 @@ from collections.abc import Awaitable, Callable
 
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.butler.actions import DailyEventActions, UserContextActions
 from app.application.butler.context import ButlerContextLoader
@@ -15,6 +16,7 @@ from app.application.butler.contracts import (
     RequestedAction,
 )
 from app.application.butler.history import ButlerHistoryWriter
+from app.application.butler.idempotency import require_active_request
 from app.application.butler.state import (
     ButlerState,
     ButlerStateUpdate,
@@ -22,6 +24,7 @@ from app.application.butler.state import (
     context_from,
     decision_from,
 )
+from app.application.credits import consume_credits
 
 
 class ButlerGraph:
@@ -29,12 +32,16 @@ class ButlerGraph:
         self,
         *,
         ai_provider: ButlerAIProvider,
+        session_factory: async_sessionmaker[AsyncSession],
+        reasoning_cost: int,
         context_loader: ButlerContextLoader,
         event_actions: DailyEventActions,
         context_actions: UserContextActions,
         history_writer: ButlerHistoryWriter,
     ) -> None:
         self._ai_provider = ai_provider
+        self._sessions = session_factory
+        self._reasoning_cost = reasoning_cost
         self._context_loader = context_loader
         self._event_actions = event_actions
         self._context_actions = context_actions
@@ -69,6 +76,13 @@ class ButlerGraph:
         return {"context": await self._context_loader.load(state["user_id"], state["today"])}
 
     async def _interaction(self, state: ButlerState) -> ButlerStateUpdate:
+        # Charge only after context is ready, immediately before reasoning is dispatched.
+        if state.get("request_id") is not None:
+            async with self._sessions() as session, session.begin():
+                request = await require_active_request(session, state, lock=True)
+                if request is not None and not request.reasoning_credit_charged:
+                    await consume_credits(session, state["user_id"], self._reasoning_cost)
+                    request.reasoning_credit_charged = True
         proposal = await self._ai_provider.interact(
             request_id=state.get("request_id"),
             message=state["message"] or None,

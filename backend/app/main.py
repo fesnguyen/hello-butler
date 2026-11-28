@@ -27,7 +27,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
     settings = get_settings()
     scheduler = NightlyPlanningScheduler(settings)
     task = asyncio.create_task(scheduler.run_forever(), name="nightly-planning")
-    request_service = butler_request_service(settings)
+    request_service = butler_request_service()
     speech = speech_service(settings)
 
     async def maintain_butler_requests() -> None:

@@ -41,27 +41,25 @@ class ButlerTextRequest(BaseModel):
 
 
 @router.get("")
-async def recent_requests(
-    user: AuthenticatedUserDep, settings: SettingsDep
-) -> list[ButlerRequestResult]:
-    return await butler_request_service(settings).recent_results(user.id)
+async def recent_requests(user: AuthenticatedUserDep) -> list[ButlerRequestResult]:
+    return await butler_request_service().recent_results(user.id)
 
 
 @router.post("/text", status_code=status.HTTP_202_ACCEPTED)
 async def create_text_request(
     request: ButlerTextRequest,
     user: AuthenticatedUserDep,
-    settings: SettingsDep,
     background_tasks: BackgroundTasks,
 ) -> ButlerRequestAccepted:
-    service = butler_request_service(settings)
+    service = butler_request_service()
     try:
         accepted = await service.accept_text(
             request_id=request.request_id, user_id=user.id, message=request.message
         )
     except (ValueError, ButlerRequestConflict) as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
-    background_tasks.add_task(service.process, request.request_id)
+    if accepted.status == "accepted":
+        background_tasks.add_task(service.process, request.request_id)
     return accepted
 
 
@@ -119,7 +117,7 @@ async def create_audio_request(
         )
 
         # Persist the accepted request and its temporary input-audio location.
-        service = butler_request_service(settings)
+        service = butler_request_service()
         accepted = await service.accept_audio(
             request_id=request_id,
             user_id=user.id,
@@ -142,25 +140,31 @@ async def create_audio_request(
         raise
 
     # Return 202 immediately while Butler processing continues after the HTTP response.
-    background_tasks.add_task(service.process, request_id)
+    if accepted.status == "accepted":
+        background_tasks.add_task(service.process, request_id)
     return accepted
 
 
 @router.get("/{request_id}")
-async def get_request(
-    request_id: uuid.UUID, user: AuthenticatedUserDep, settings: SettingsDep
-) -> ButlerRequestResult:
-    result = await butler_request_service(settings).result(user.id, request_id)
+async def get_request(request_id: uuid.UUID, user: AuthenticatedUserDep) -> ButlerRequestResult:
+    result = await butler_request_service().result(user.id, request_id)
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Butler request not found")
+    return result
+
+
+@router.post("/{request_id}/cancel")
+async def cancel_request(request_id: uuid.UUID, user: AuthenticatedUserDep) -> ButlerRequestResult:
+    """Cancel only the authenticated user's request or reserve its cancelled ID."""
+    result = await butler_request_service().cancel(user.id, request_id)
     if result is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Butler request not found")
     return result
 
 
 @router.get("/{request_id}/audio")
-async def get_response_audio(
-    request_id: uuid.UUID, user: AuthenticatedUserDep, settings: SettingsDep
-) -> FileResponse:
-    path = await butler_request_service(settings).audio_path(user.id, request_id)
+async def get_response_audio(request_id: uuid.UUID, user: AuthenticatedUserDep) -> FileResponse:
+    path = await butler_request_service().audio_path(user.id, request_id)
     if path is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Response audio is unavailable")
     if path.suffix.lower() == ".ogg":

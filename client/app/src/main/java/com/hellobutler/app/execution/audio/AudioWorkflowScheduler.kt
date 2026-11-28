@@ -236,6 +236,13 @@ class AudioContinuationWorker(
             return Result.success()
         }
 
+        if (execution.automatic && execution.requestId?.let {
+            !container.butlerRepository.isCurrentResponse(it)
+        } == true) {
+            container.audioWorkflowScheduler.cancel(id, execution)
+            return Result.success()
+        }
+
         // ----------------------------------------------------
         // Validate Scheduled Time
         // ----------------------------------------------------

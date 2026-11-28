@@ -263,8 +263,7 @@ class DailyEventExecutionWorker(
                     inputData.getLong(EXTRA_EVENT_TRIGGER, -1),
                 )
             ) {
-                // 3. Offer playback without starting a foreground service.
-                // Delayed workers lack the alarm's background FGS exemption.
+                // 3. Preserve manual Listen when Android disallows automatic playback.
                 val offered =
                     container.dailyEventRepository.offerEventPlayback(
                         event,
@@ -276,6 +275,21 @@ class DailyEventExecutionWorker(
                         )
                     }
 
+                if (com.hellobutler.app.core.AppVisibility.isForeground &&
+                    container.soundVoice.state.value.allows(AudioWorkflows.forEvent(event.eventType))
+                ) {
+                    try {
+                        ButlerAudioPlaybackService.playEvent(
+                            applicationContext, event.id, automatic = true,
+                            expectedVersion = event.version, expectedTrigger = event.triggerAtMillis(),
+                        )
+                        return Result.success()
+                    } catch (_: IllegalStateException) {
+                        // The foreground state may have changed since validation.
+                    } catch (_: SecurityException) {
+                        // Keep the existing notification fallback.
+                    }
+                }
                 if (!offered) return Result.retry()
             }
 

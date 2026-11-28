@@ -11,6 +11,8 @@ import com.hellobutler.app.data.repository.DailyEventRepository
 import com.hellobutler.app.data.remote.UpcomingEventDto
 import java.io.File
 import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,11 +22,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class CaptureMode { ORDER, TALK, TEXT }
-
-internal const val MINIMUM_VOICE_CAPTURE_MILLIS = 1_000L
-
-internal fun shouldDiscardVoiceCapture(elapsedMillis: Long): Boolean =
-    elapsedMillis < MINIMUM_VOICE_CAPTURE_MILLIS
 
 data class MainUiState(
     val overlayVisible: Boolean = false,
@@ -37,6 +34,7 @@ data class MainUiState(
 )
 
 class MainViewModel(private val butler: ButlerRepository, private val eventsRepository: DailyEventRepository) : ViewModel() {
+    private var submissionGeneration = 0L
     private val today = LocalDate.now().toString()
     val events: StateFlow<List<DailyEventEntity>> = eventsRepository.observeDate(today)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -59,15 +57,21 @@ class MainViewModel(private val butler: ButlerRepository, private val eventsRepo
         _state.update { it.copy(overlayVisible = true, captureMode = mode, textDraft = null, recording = true, error = null) }
     }
 
+    /** Submits an already validated recording and releases its cache file on every outcome. */
     fun finishRecording(file: File?) {
         val mode = _state.value.captureMode
         _state.update { it.copy(recording = false) }
-        if (mode !in setOf(CaptureMode.ORDER, CaptureMode.TALK)) return
-        if (file == null) { captureError("I couldn't record that. Please try again."); return }
-        viewModelScope.launch {
-            runCatching { butler.queueAudio(if (mode == CaptureMode.ORDER) "order" else "talk", file) }
-                .onFailure { captureError(it.message ?: "Voice message could not be queued") }
+        if (mode != CaptureMode.ORDER && mode != CaptureMode.TALK) {
+            file?.delete()
+            return
         }
+        if (file == null) {
+            captureError("I couldn't record that. Please try again.")
+            return
+        }
+        submitInteraction("Voice message could not be queued") {
+            butler.queueAudio(if (mode == CaptureMode.ORDER) "order" else "talk", file)
+        }.invokeOnCompletion { file.delete() }
     }
 
     fun cancelRecording() {
@@ -88,8 +92,23 @@ class MainViewModel(private val butler: ButlerRepository, private val eventsRepo
         val message = _state.value.textDraft.orEmpty()
         if (message.isBlank()) return
         _state.update { it.copy(textDraft = "", error = null) }
-        viewModelScope.launch { runCatching { butler.queueText(message) }.onFailure { captureError(it.message ?: "Message could not be queued") } }
+        submitInteraction("Message could not be queued") { butler.queueText(message) }
     }
+
+    /** Avoids showing cancellation or a late submission error over a newer interaction. */
+    private fun submitInteraction(fallback: String, submit: suspend () -> String): Job {
+        val generation = ++submissionGeneration
+        return viewModelScope.launch {
+            try {
+                submit()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (generation == submissionGeneration) _state.update { it.copy(error = error.message ?: fallback) }
+            }
+        }
+    }
+
     fun captureError(message: String) = _state.update { it.copy(recording = false, error = message) }
     fun dismissOverlay() = _state.update { it.copy(overlayVisible = false, captureMode = null, textDraft = null, recording = false, widgetTalkPending = false) }
     fun updateEvent(event: DailyEventEntity) { viewModelScope.launch { eventsRepository.update(event) } }

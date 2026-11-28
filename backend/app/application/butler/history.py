@@ -4,6 +4,7 @@ import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.application.butler.idempotency import require_active_request
 from app.application.butler.state import ButlerState, result_from
 from app.infrastructure.db.models import ConversationMessageModel
 
@@ -16,6 +17,7 @@ class ButlerHistoryWriter:
         result = result_from(state)
         decision = state.get("decision")
         async with self._session_factory() as session, session.begin():
+            await require_active_request(session, state, lock=True)
             request_id = state.get("request_id")
             user_message_id = uuid.uuid5(request_id, "user") if request_id else uuid.uuid4()
             butler_message_id = uuid.uuid5(request_id, "butler") if request_id else uuid.uuid4()

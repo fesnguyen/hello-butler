@@ -1,18 +1,23 @@
 package com.hellobutler.app
 
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.hellobutler.app.auth.AuthRepository
 import com.hellobutler.app.auth.SecureSessionStore
 import com.hellobutler.app.data.local.ButlerDatabase
+import com.hellobutler.app.data.local.ButlerRequestEntity
+import com.hellobutler.app.data.local.ConversationMessageEntity
 import com.hellobutler.app.data.local.DailyEventEntity
 import com.hellobutler.app.data.remote.*
 import com.hellobutler.app.data.repository.UserSettingsRepository
 import com.hellobutler.app.data.repository.ButlerRepository
 import com.hellobutler.app.data.repository.DailyEventRepository
 import com.hellobutler.app.execution.DailyEventScheduler
+import com.hellobutler.app.ui.main.CaptureMode
+import com.hellobutler.app.ui.main.MainViewModel
 import java.io.File
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
@@ -21,8 +26,10 @@ import com.hellobutler.app.execution.audio.*
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.Json
 import okhttp3.MultipartBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -116,6 +123,232 @@ class LifecycleTest {
     }
 
     @Test
+    fun cancelledAndInvalidVoiceLeaveOutstandingInteractionAlone() = runBlocking {
+        val submitted = mutableListOf<String>()
+        val cancelled = mutableListOf<String>()
+        val repository = ButlerRepository(
+            context, database, EmptyButlerApi(), auth, events, settings,
+            enqueueUpload = { submitted.add(it) }, cancelWork = { cancelled.add(it) }, enqueueCancellation = {},
+        )
+        val requestId = repository.queueText("Keep processing")
+        val invalid = File(context.cacheDir, "invalid-capture.ogg").apply { writeText("invalid") }
+        val discarded = File(context.cacheDir, "cancelled-capture.ogg").apply {
+            writeBytes("OggS".encodeToByteArray() + ByteArray(24) + "OpusHead".encodeToByteArray())
+        }
+        try {
+            assertTrue(runCatching { repository.queueAudio("talk", invalid) }.isFailure)
+            withContext(Dispatchers.Main) {
+                val viewModel = MainViewModel(repository, events)
+                viewModel.beginRecording(CaptureMode.TALK)
+                viewModel.cancelRecording()
+                viewModel.finishRecording(discarded)
+                assertFalse(viewModel.state.value.recording)
+                assertNull(viewModel.state.value.captureMode)
+                viewModel.viewModelScope.cancel()
+            }
+            assertFalse(discarded.exists())
+            assertEquals(listOf(requestId), submitted)
+            assertTrue(cancelled.isEmpty())
+            assertEquals("sending", database.butlerConversationDao().request(requestId)?.status)
+        } finally {
+            invalid.delete()
+            discarded.delete()
+        }
+    }
+
+    @Test
+    fun latestInteractionCancelsWorkAndDropsAnAlreadyReturningResult() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val releaseResult = CompletableDeferred<Unit>()
+        val uploaded = mutableListOf<String>()
+        val cancelled = mutableListOf<String>()
+        val api = object : EmptyButlerApi() {
+            override suspend fun result(authorization: String, requestId: String): Response<ButlerResultDto> {
+                entered.complete(Unit)
+                releaseResult.await()
+                return Response.success(ButlerResultDto(
+                    requestId, "completed", "text", "talk", java.time.Instant.now().toString(),
+                    responseText = "Late response", audioStatus = "pending",
+                ))
+            }
+        }
+        val repository = ButlerRepository(
+            context, database, api, auth, events, settings,
+            enqueueUpload = { uploaded.add(it) }, cancelWork = { cancelled.add(it) }, enqueueCancellation = {},
+        )
+        val first = repository.queueText("First")
+        var audioStarts = 0
+        val fetch = async { repository.reconcile(first) { audioStarts++ } }
+        try {
+            withTimeout(5_000) { entered.await() }
+            val second = repository.queueText("Second")
+            assertEquals(listOf(first, second), uploaded)
+            assertEquals(listOf(first), cancelled)
+            releaseResult.complete(Unit)
+            assertTrue(fetch.await())
+            with(database.butlerConversationDao()) {
+                assertEquals("cancellation_pending", request(first)?.status)
+                assertNull(message(first, "butler"))
+                assertEquals("sending", request(second)?.status)
+            }
+            repository.forCurrentResponse(first) { audioStarts++ }
+            assertEquals(0, audioStarts)
+        } finally {
+            fetch.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun latestInteractionCancelsAnExpeditedPushFetch() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val api = object : EmptyButlerApi() {
+            override suspend fun result(authorization: String, requestId: String): Response<ButlerResultDto> {
+                started.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        val repository = ButlerRepository(
+            context, database, api, auth, events, settings, enqueueUpload = {}, cancelWork = {}, enqueueCancellation = {},
+        )
+        val first = repository.queueText("First")
+        val fetch = launch { repository.reconcileFromPush(first) { error("Outdated automatic playback") } }
+        try {
+            withTimeout(5_000) { started.await() }
+            repository.queueText("Second")
+            withTimeout(5_000) { fetch.join() }
+            assertTrue(fetch.isCancelled)
+        } finally {
+            fetch.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun offlineCancellationIsRetriedByIdAndNeverRestartsTheOldUpload() = runBlocking {
+        val queuedUploads = mutableListOf<String>()
+        val queuedCancellations = mutableListOf<String>()
+        val calls = mutableListOf<String>()
+        var online = false
+        val api = object : EmptyButlerApi() {
+            override suspend fun cancel(authorization: String, requestId: String): Response<ButlerResultDto> {
+                calls.add(requestId)
+                if (!online) throw java.io.IOException("offline")
+                return Response.success(ButlerResultDto(
+                    requestId, "cancelled", "text", "talk", java.time.Instant.now().toString(),
+                    changedEntities = listOf(ChangedEntityDto("user_context", "preference-1")),
+                ))
+            }
+        }
+        fun repository() = ButlerRepository(
+            context, database, api, auth, events, settings,
+            enqueueUpload = { queuedUploads.add(it) },
+            cancelWork = {},
+            enqueueCancellation = { queuedCancellations.add(it) },
+        )
+        val original = repository()
+        val first = original.queueText("First")
+        val second = original.queueText("Second")
+        assertEquals(listOf(first, second), queuedUploads)
+        assertEquals(listOf(first), queuedCancellations)
+        assertTrue(runCatching { original.deliverCancellation(first) }.isFailure)
+        assertEquals(listOf(first), database.butlerConversationDao().pendingCancellations())
+
+        queuedUploads.clear()
+        queuedCancellations.clear()
+        val restarted = repository()
+        restarted.recover()
+        assertEquals(listOf(second), queuedUploads)
+        assertEquals(listOf(first), queuedCancellations)
+        restarted.upload(first) // The fake API would fail if the superseded ID reached upload.
+        online = true
+        settingsApi.items = listOf(SavedContextDto("preference-1", "Committed before cancel", true, 1))
+        restarted.deliverCancellation(first)
+        restarted.deliverCancellation(first)
+        assertEquals(listOf(first, first), calls)
+        assertEquals("superseded", database.butlerConversationDao().request(first)?.status)
+        assertTrue(database.butlerConversationDao().pendingCancellations().isEmpty())
+        assertNull(database.butlerConversationDao().message(first, "butler"))
+        assertEquals("preference-1", settings.observeContext().first().single().id)
+    }
+
+    @Test
+    fun completedHistoryIsNotSentForBackendCancellation() = runBlocking {
+        val cancellations = mutableListOf<String>()
+        val repository = ButlerRepository(
+            context, database, EmptyButlerApi(), auth, events, settings,
+            enqueueUpload = {}, cancelWork = {}, enqueueCancellation = { cancellations.add(it) },
+        )
+        val previous = repository.queueText("Finished")
+        database.butlerConversationDao().updateRequest(previous, "completed", null, null)
+        repository.queueText("Next")
+        assertTrue(cancellations.isEmpty())
+        assertEquals("superseded", database.butlerConversationDao().request(previous)?.status)
+    }
+
+    @Test
+    fun liveSoundSettingsGateAutomaticSpeechWhenAudioBecomesReady() = runBlocking {
+        val voice = SoundVoiceSettings(context)
+        val original = voice.state.value
+        val entered = CompletableDeferred<Unit>()
+        val ready = CompletableDeferred<Unit>()
+        val now = java.time.Instant.now().toString()
+        val id = java.util.UUID.randomUUID().toString()
+        val executionId = "response:$id"
+        val journal = AudioWorkflowStore(context)
+        val scheduler = AudioWorkflowScheduler(context, journal)
+        val api = object : EmptyButlerApi() {
+            override suspend fun result(authorization: String, requestId: String): Response<ButlerResultDto> {
+                entered.complete(Unit)
+                ready.await()
+                return Response.success(ButlerResultDto(
+                    requestId, "completed", "text", "talk", now, audioStatus = "ready",
+                    responseAudioUrl = "/audio", responseAudioMimeType = "audio/wav",
+                ))
+            }
+            override suspend fun responseAudio(authorization: String, requestId: String) =
+                Response.success("RIFF0000WAVE0000".encodeToByteArray().toResponseBody("audio/wav".toMediaType()))
+        }
+        val repository = ButlerRepository(context, database, api, auth, events, settings)
+        database.butlerConversationDao().upsertRequest(ButlerRequestEntity(id, "text", "talk", "Hello", null, "completed", now))
+        database.butlerConversationDao().upsertMessage(ConversationMessageEntity(
+            "$id:butler", id, "butler", "Hello", now, "completed", "text", audioCacheState = "pending",
+        ))
+        val preparer = AudioExecutionPreparer(
+            database, events, repository, journal, scheduler, voice,
+            showDeferred = {}, dismissDeferred = {}, reserveActiveId = {},
+        )
+        try {
+            voice.toggle("responses", false)
+            voice.toggle("reminders", true)
+            assertFalse(voice.state.value.allows(AudioWorkflow.BUTLER_RESPONSE))
+            assertTrue(voice.state.value.allows(AudioWorkflow.REMINDER))
+            assertTrue(SoundVoiceSettings(context).state.value.reminders)
+            assertNull(preparer.prepare(id, null, true, false, "manual"))
+            voice.toggle("responses", true)
+            val preparing = async { preparer.prepare(id, null, true, false, "manual") }
+            try {
+                withTimeout(5_000) { entered.await() }
+                ready.complete(Unit)
+                val execution = withTimeout(5_000) { preparing.await() }
+                assertNotNull(execution)
+                assertEquals("ready", journal.get(executionId)?.status)
+                assertTrue(File(execution!!.speechPath).isFile)
+            } finally {
+                preparing.cancelAndJoin()
+            }
+            voice.toggle("responses", false)
+            voice.toggle("reminders", false)
+            assertFalse(voice.state.value.allows(AudioWorkflow.REMINDER))
+            assertNull(preparer.prepare(id, null, true, false, "manual"))
+            assertEquals("Hello", database.butlerConversationDao().message(id, "butler")?.text)
+        } finally {
+            journal.get(executionId)?.speechPath?.let { File(it).delete() }
+            scheduler.cancel(executionId)
+            voice.toggle("responses", original.responses)
+            voice.toggle("reminders", original.reminders)
+        }
+    }
+
+    @Test
     fun directEventEditRemainsLocalFirst() = runBlocking {
         val event = local(); events.update(event)
         assertEquals("19:00", database.dailyEventDao().get(event.id)?.startTime)
@@ -189,6 +422,7 @@ class LifecycleTest {
         override suspend fun text(authorization: String, request: ButlerTextRequestDto): Response<ButlerAcceptedDto> = error("unused")
         override suspend fun audio(authorization: String, requestId: RequestBody, interactionMode: RequestBody, audio: MultipartBody.Part): Response<ButlerAcceptedDto> = error("unused")
         override suspend fun result(authorization: String, requestId: String): Response<ButlerResultDto> = error("unused")
+        override suspend fun cancel(authorization: String, requestId: String): Response<ButlerResultDto> = error("unused")
         override suspend fun responseAudio(authorization: String, requestId: String): Response<ResponseBody> = error("unused")
     }
 

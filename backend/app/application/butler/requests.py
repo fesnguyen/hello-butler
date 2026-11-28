@@ -9,6 +9,7 @@ from typing import cast
 
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.application.butler.contracts import (
@@ -16,12 +17,12 @@ from app.application.butler.contracts import (
     ChangedEntity,
     InteractionMode,
 )
+from app.application.butler.idempotency import ButlerRequestCancelled
 from app.application.butler.service import ButlerService
-from app.application.credits import consume_credits
 from app.application.push.service import PushService
 from app.application.speech import SpeechService
 from app.core.config import Settings
-from app.infrastructure.db.models import ButlerRequestModel
+from app.infrastructure.db.models import ButlerActionReceiptModel, ButlerRequestModel
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,8 @@ class ButlerRequestConflict(RuntimeError):
 
 
 class ButlerRequestService:
+    """Owns durable Butler request transitions and cancellable local processing."""
+
     def __init__(
         self,
         *,
@@ -69,8 +72,7 @@ class ButlerRequestService:
         self._butler = butler
         self._push = push
         self._speech = speech
-        self._processing: set[uuid.UUID] = set()
-        self._lock = asyncio.Lock()
+        self._processing: dict[uuid.UUID, asyncio.Task[None]] = {}
 
     async def accept_text(
         self, *, request_id: uuid.UUID, user_id: uuid.UUID, message: str
@@ -112,13 +114,30 @@ class ButlerRequestService:
     async def _accept(self, incoming: ButlerRequestModel) -> str:
         superseded: str | None = None
         async with self._sessions() as session, session.begin():
-            current = await session.get(ButlerRequestModel, incoming.id, with_for_update=True)
-            if current is None:
-                session.add(incoming)
+            # An insert racing a cancellation tombstone resolves against the same primary key.
+            inserted = await session.scalar(
+                insert(ButlerRequestModel)
+                .values(
+                    id=incoming.id,
+                    user_id=incoming.user_id,
+                    input_source=incoming.input_source,
+                    interaction_mode=incoming.interaction_mode,
+                    submitted_text=incoming.submitted_text,
+                    input_audio_path=incoming.input_audio_path,
+                    input_audio_mime_type=incoming.input_audio_mime_type,
+                )
+                .on_conflict_do_nothing(index_elements=["id"])
+                .returning(ButlerRequestModel.id)
+            )
+            if inserted is not None:
                 return "accepted"
+            current = await session.get_one(ButlerRequestModel, incoming.id, with_for_update=True)
+            if current.user_id != incoming.user_id:
+                raise ButlerRequestConflict("request_id belongs to different request content")
+            if current.status == "cancelled":
+                return "cancelled"
             same = (
-                current.user_id == incoming.user_id
-                and current.input_source == incoming.input_source
+                current.input_source == incoming.input_source
                 and current.interaction_mode == incoming.interaction_mode
                 and current.submitted_text == incoming.submitted_text
             )
@@ -138,11 +157,77 @@ class ButlerRequestService:
             await self._delete_file(superseded)
         return status
 
+    async def cancel(self, user_id: uuid.UUID, request_id: uuid.UUID) -> ButlerRequestResult | None:
+        """Persist a cancellation or return the actual outcome if completion won the race."""
+        async with self._sessions() as session, session.begin():
+            await session.execute(
+                insert(ButlerRequestModel)
+                .values(
+                    id=request_id,
+                    user_id=user_id,
+                    input_source="text",
+                    interaction_mode="talk",
+                    status="cancelled",
+                    audio_status="unavailable",
+                )
+                .on_conflict_do_nothing(index_elements=["id"])
+            )
+            request = await session.get_one(ButlerRequestModel, request_id, with_for_update=True)
+            if request.user_id != user_id:
+                return None
+            was_processing = request.status == "processing"
+            changed = request.status not in ("cancelled", "completed")
+            if changed:
+                receipt = await session.get(ButlerActionReceiptModel, request_id)
+                if receipt is not None:
+                    outcome = ButlerResult.model_validate(receipt.result)
+                    request.changed_entities = [
+                        entity.model_dump(mode="json") for entity in outcome.changed_entities
+                    ]
+                if request.input_audio_path:
+                    # A decoder in another process may still hold the file. Its worker cleans
+                    # up on exit; maintenance handles interrupted processes after the grace period.
+                    request.input_audio_delete_after = datetime.now(UTC) + timedelta(
+                        minutes=self._settings.butler_processing_stale_minutes
+                        if was_processing
+                        else 0
+                    )
+                request.status = "cancelled"
+                request.audio_status = "unavailable"
+                request.failure_reason = None
+
+            cancelled = request.status == "cancelled"
+
+        if cancelled:
+            task = self._processing.get(request_id)
+            if task is not None:
+                # A retry can deliver a signal missed after the durable write.
+                if not task.done() and not task.cancelling():
+                    task.cancel()
+            elif changed and not was_processing:
+                await self._cleanup_cancelled_input(request_id)
+        return await self.result(user_id, request_id)
+
     async def process(self, request_id: uuid.UUID) -> None:
-        async with self._lock:
-            if request_id in self._processing:
-                return
-            self._processing.add(request_id)
+        """Run one cancellable job per request without cancelling the HTTP response task."""
+        if request_id in self._processing:
+            return
+        task = asyncio.create_task(self._process(request_id))
+        self._processing[request_id] = task
+        try:
+            await task
+        except asyncio.CancelledError:
+            # Propagate shutdown/caller cancellation, while allowing an explicit request
+            # cancellation to finish the surrounding FastAPI background call normally.
+            parent = asyncio.current_task()
+            if parent is not None and parent.cancelling():
+                raise
+        finally:
+            self._processing.pop(request_id, None)
+            await self._cleanup_cancelled_input(request_id)
+
+    async def _process(self, request_id: uuid.UUID) -> None:
+        """Claim, reason, and publish only if this request completes successfully."""
         try:
             request = await self._claim(request_id)
             if request is None:
@@ -160,7 +245,6 @@ class ButlerRequestService:
             audio_path = Path(request.input_audio_path) if request.input_audio_path else None
             if request.input_source == "audio" and audio_path is None:
                 raise RuntimeError("Accepted audio request has no input asset")
-            await self._charge_reasoning(request.id, request.user_id)
             result = await self._butler.handle(
                 request_id=request.id,
                 user_id=request.user_id,
@@ -169,7 +253,8 @@ class ButlerRequestService:
                 audio_path=audio_path,
                 audio_mime_type=request.input_audio_mime_type,
             )
-            await self._complete(request.id, result)
+            if not await self._complete(request.id, result):
+                return
             try:
                 await self._delete_file(request.input_audio_path)
                 await self._clear_input_path(request.id)
@@ -193,21 +278,27 @@ class ButlerRequestService:
                 asyncio.create_task(self._speech.generate("request", request.id))
         except asyncio.CancelledError:
             raise
+        except ButlerRequestCancelled:
+            return
         except Exception as exc:
             logger.exception("Butler request %s failed", request_id)
             await self._fail(request_id, exc)
-        finally:
-            async with self._lock:
-                self._processing.discard(request_id)
 
-    async def _charge_reasoning(self, request_id: uuid.UUID, user_id: uuid.UUID) -> None:
-        cost = self._settings.butler_reasoning_credit_cost
-        async with self._sessions() as session, session.begin():
-            request = await session.get(ButlerRequestModel, request_id, with_for_update=True)
-            if request is None or request.reasoning_credit_charged:
-                return
-            await consume_credits(session, user_id, cost)
-            request.reasoning_credit_charged = True
+    async def _cleanup_cancelled_input(self, request_id: uuid.UUID) -> None:
+        """Delete cancelled input after its local processing task releases the recording."""
+        try:
+            async with self._sessions() as session, session.begin():
+                request = await session.get(ButlerRequestModel, request_id, with_for_update=True)
+                if (
+                    request is not None
+                    and request.status == "cancelled"
+                    and request.input_audio_path
+                ):
+                    await self._delete_file(request.input_audio_path)
+                    request.input_audio_path = None
+                    request.input_audio_delete_after = None
+        except Exception:
+            logger.exception("Cancelled Butler input cleanup deferred request_id=%s", request_id)
 
     async def _claim(self, request_id: uuid.UUID) -> ButlerRequestModel | None:
         stale = datetime.now(UTC) - timedelta(
@@ -215,7 +306,7 @@ class ButlerRequestService:
         )
         async with self._sessions() as session, session.begin():
             request = await session.get(ButlerRequestModel, request_id, with_for_update=True)
-            if request is None or request.status == "completed":
+            if request is None or request.status not in ("accepted", "processing", "failed"):
                 return None
             if request.status == "processing" and request.updated_at >= stale:
                 return None
@@ -229,12 +320,12 @@ class ButlerRequestService:
         self,
         request_id: uuid.UUID,
         result: ButlerResult,
-    ) -> None:
+    ) -> bool:
         now = datetime.now(UTC)
         async with self._sessions() as session, session.begin():
             request = await session.get(ButlerRequestModel, request_id, with_for_update=True)
-            if request is None or request.status == "completed":
-                return
+            if request is None or request.status != "processing":
+                return False
             request.user_message_text = result.user_message_text
             request.response_text = result.response
             request.audio_status = (
@@ -249,11 +340,12 @@ class ButlerRequestService:
             request.status = "completed"
             request.completed_at = now
             request.failure_reason = None
+            return True
 
     async def _fail(self, request_id: uuid.UUID, error: Exception) -> None:
         async with self._sessions() as session, session.begin():
             request = await session.get(ButlerRequestModel, request_id, with_for_update=True)
-            if request is None or request.status == "completed":
+            if request is None or request.status != "processing":
                 return
             request.status = "failed"
             request.failure_reason = type(error).__name__

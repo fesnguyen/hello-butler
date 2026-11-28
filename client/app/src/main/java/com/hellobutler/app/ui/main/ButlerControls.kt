@@ -23,6 +23,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -30,26 +32,33 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun ButlerControlBar(enabled: Boolean, activeMode: CaptureMode?, recording: Boolean, onVoicePressed: (CaptureMode) -> Unit, onVoiceReleased: () -> Unit, onText: () -> Unit) {
+fun ButlerControlBar(enabled: Boolean, activeMode: CaptureMode?, recording: Boolean, onVoicePressed: (CaptureMode) -> Boolean, onVoiceReleased: () -> Unit, onVoiceCancelled: () -> Unit, onText: () -> Unit) {
     Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp, tonalElevation = 2.dp) {
         Row(Modifier.navigationBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            VoiceControl("Order", Icons.Outlined.MicNone, CaptureMode.ORDER, enabled, activeMode, recording, Modifier.weight(1f), onVoicePressed, onVoiceReleased)
-            VoiceControl("Talk", Icons.Outlined.ChatBubbleOutline, CaptureMode.TALK, enabled, activeMode, recording, Modifier.weight(1f), onVoicePressed, onVoiceReleased)
+            VoiceControl("Order", Icons.Outlined.MicNone, CaptureMode.ORDER, enabled, activeMode, recording, Modifier.weight(1f), onVoicePressed, onVoiceReleased, onVoiceCancelled)
+            VoiceControl("Talk", Icons.Outlined.ChatBubbleOutline, CaptureMode.TALK, enabled, activeMode, recording, Modifier.weight(1f), onVoicePressed, onVoiceReleased, onVoiceCancelled)
             ControlSurface("Text", "Type and send", Icons.Outlined.EditNote, Modifier.weight(1f).clickable(enabled = enabled, onClick = onText), activeMode == CaptureMode.TEXT && !recording)
         }
     }
 }
 
 @Composable
-private fun VoiceControl(label: String, icon: ImageVector, mode: CaptureMode, enabled: Boolean, activeMode: CaptureMode?, recording: Boolean, modifier: Modifier, onPressed: (CaptureMode) -> Unit, onReleased: () -> Unit) {
+private fun VoiceControl(label: String, icon: ImageVector, mode: CaptureMode, enabled: Boolean, activeMode: CaptureMode?, recording: Boolean, modifier: Modifier, onPressed: (CaptureMode) -> Boolean, onReleased: () -> Unit, onCancelled: () -> Unit) {
     val active = recording && activeMode == mode
+    val start by rememberUpdatedState(onPressed)
+    val release by rememberUpdatedState(onReleased)
+    val cancel by rememberUpdatedState(onCancelled)
+    val canStart by rememberUpdatedState(enabled)
     ControlSurface(label, if (active) "Recording…" else "Hold to speak", icon,
         modifier.pointerInput(mode) {
-            detectTapGestures(onPress = {
-                if (enabled) {
-                    onPressed(mode)
-                    tryAwaitRelease()
-                    onReleased()
+            detectTapGestures(onPress = press@{
+                if (!canStart || !start(mode)) return@press
+                var released = false
+                try {
+                    released = tryAwaitRelease()
+                } finally {
+                    // Leaving the gesture bounds or disposing the control must never submit.
+                    if (released) release() else cancel()
                 }
             })
         }, active)

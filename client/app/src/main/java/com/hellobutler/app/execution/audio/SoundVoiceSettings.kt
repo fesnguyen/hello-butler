@@ -134,6 +134,8 @@ class SoundVoiceSettings(context: Context) {
                 .putBoolean(key, value)
                 .commit()
         )
+        // Publish the committed value before returning, including saves off the main thread.
+        mutableState.value = read()
     }
 
     // --------------------------------------------------------

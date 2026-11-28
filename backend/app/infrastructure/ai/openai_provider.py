@@ -8,6 +8,7 @@ import json
 import logging
 import time
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
@@ -270,7 +271,14 @@ class OpenAIButlerProvider:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await process.communicate()
+            try:
+                stdout, stderr = await process.communicate()
+            except asyncio.CancelledError:
+                # Cancelling the coroutine must also stop its local audio decoder.
+                with suppress(ProcessLookupError):
+                    process.kill()
+                await process.communicate()
+                raise
         except FileNotFoundError as exc:
             logger.error(
                 "Input audio conversion failed request_id=%s cause=ffmpeg_unavailable bytes=%d",

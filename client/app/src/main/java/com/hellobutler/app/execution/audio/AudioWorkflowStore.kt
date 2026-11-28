@@ -159,6 +159,14 @@ class AudioWorkflowStore(
         true
     }
 
+    /** Lets the audio worker retry if a push-triggered preparation could not get a file. */
+    internal fun releasePreparation(expected: AudioExecution) = synchronized(executionLock) {
+        val current = get(expected.id)
+        if (current?.status == "preparing" && current.matchesCheckpoint(expected)) {
+            check(prefs.edit().remove("execution:${expected.id}").commit())
+        }
+    }
+
     /** Invalidate first, then remove effects under the same lock used by schedule/transition. */
     fun cancel(id: String, expected: AudioExecution? = null, removeEffects: () -> Unit) = synchronized(executionLock) {
         val current = get(id)

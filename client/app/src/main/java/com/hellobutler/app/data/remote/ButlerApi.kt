@@ -67,6 +67,12 @@ interface ButlerApi {
     @GET("api/butler/requests/{requestId}")
     suspend fun result(@Header("Authorization") authorization: String, @Path("requestId") requestId: String): Response<ButlerResultDto>
 
+    @POST("api/butler/requests/{requestId}/cancel")
+    suspend fun cancel(
+        @Header("Authorization") authorization: String,
+        @Path("requestId") requestId: String,
+    ): Response<ButlerResultDto>
+
     @Streaming
     @GET("api/butler/requests/{requestId}/audio")
     suspend fun responseAudio(@Header("Authorization") authorization: String, @Path("requestId") requestId: String): Response<ResponseBody>

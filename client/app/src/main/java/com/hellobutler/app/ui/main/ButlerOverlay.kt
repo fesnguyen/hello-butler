@@ -118,7 +118,7 @@ private fun ConversationBubble(message: ConversationMessageEntity, onPlay: (requ
                 }
                 Text(message.text, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (fromUser && message.deliveryState != "completed") Text(
-                    when (message.deliveryState) { "sending" -> "Sending…"; "sent" -> "Sent • ${messageTime(message.createdAt)}"; "failed" -> "Waiting for connection"; else -> message.deliveryState },
+                    when (message.deliveryState) { "sending" -> "Sending…"; "sent" -> "Sent • ${messageTime(message.createdAt)}"; "failed" -> "Waiting for connection"; "superseded" -> "Replaced by a newer message"; else -> message.deliveryState },
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .7f),
                 )
                 if (!fromUser && message.audioCacheState !in setOf("none", "unavailable")) {

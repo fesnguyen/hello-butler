@@ -539,6 +539,14 @@ Shared TTS asynchronously
 
 The request is marked `completed` and its completion push is sent before `SpeechService.generate` begins. Maintenance recovers pending or stale speech tasks after restart. A pending event audio request returns 404 until the authenticated Ogg/Opus asset is ready.
 
+### Superseded Butler requests
+
+`POST /api/butler/requests/{request_id}/cancel` applies to the authenticated owner. The service records a terminal `cancelled` row even when the original upload has yet to arrive. Acceptance and cancellation contend on the same primary key, so a delayed text or audio upload cannot reactivate that ID. A completed request returns its existing outcome. Retry and startup recovery skip cancelled requests.
+
+HTTP processing and maintenance share a process-local task registry. After persisting cancellation, the service cancels its running coroutine if available. Reasoning checks the request and charges credits immediately before AI dispatch. The business action checks again and locks the request in its mutation transaction just before committing its idempotency receipt. If cancellation wins that lock, the mutation transaction rolls back. If the mutation wins, cancellation returns the receipt's changed entities for synchronization. History writes and result finalization also check and lock the request. Only successful completion starts the completion notification and makes response speech eligible.
+
+The task signal acts within one backend process. Other processes observe the durable cancellation at request boundaries, so their in-flight provider calls may finish. Providers can also continue or bill work they already accepted. Committed actions and charges are preserved. The local task releases cancelled input audio on exit, with maintenance handling deferred cleanup after interruption.
+
 ### AI context and narration
 
 `ButlerContextLoader` and the planning services load authoritative application data. `infrastructure/ai/context_builder.py` assembles trusted instructions and the runtime data for each operation. `openai_provider.py` sends the request, handles original audio for Chat Completions, and parses structured outputs from Chat Completions or the Responses API. Application services validate proposals and own all state changes.

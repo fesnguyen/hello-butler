@@ -1,5 +1,6 @@
 package com.hellobutler.app.execution.audio
 
+import android.util.Log
 import com.hellobutler.app.data.local.ButlerDatabase
 import com.hellobutler.app.data.local.DailyEventEntity
 import com.hellobutler.app.data.repository.ButlerRepository
@@ -72,7 +73,7 @@ internal class AudioExecutionPreparer(
         }
         val id = if (auto) "response:$requestId" else manualId
         val reservation = if (auto) {
-            if (!settings.state.value.responses || store.get(id) != null) return null
+            if (!settings.state.value.responses || store.get(id) != null || !responses.isCurrentResponse(requestId)) return null
             val request = database.butlerConversationDao().request(requestId) ?: return null
             if (runCatching { Instant.parse(request.createdAt).isBefore(Instant.now().minusSeconds(600)) }.getOrDefault(true)) return null
             // Reserve before downloading so FCM, reconciliation, and the audio worker cannot race to announce twice.
@@ -81,15 +82,34 @@ internal class AudioExecutionPreparer(
             reserveActiveId(id)
             preparing
         } else null
-        val file = withContext(Dispatchers.IO) { withTimeoutOrNull(120_000) {
-            var audio = responses.ensureAudio(requestId)
-            while (audio == null && !responses.audioUnavailable(requestId)) { delay(2_000); audio = responses.ensureAudio(requestId) }
-            audio
-        } } ?: run {
-            if (auto) scheduler.cancel(id)
+        val file = try {
+            withContext(Dispatchers.IO) {
+                withTimeoutOrNull(120_000) {
+                    var audio = responses.ensureAudio(requestId)
+                    while (audio == null && !responses.audioUnavailable(requestId)) {
+                        delay(2_000)
+                        audio = responses.ensureAudio(requestId)
+                    }
+                    audio
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (reservation == null) throw error
+            store.releasePreparation(reservation)
+            Log.w("ButlerAudio", "Push-triggered response audio will retry", error)
+            return null
+        }
+        if (file == null) {
+            reservation?.let(store::releasePreparation)
             return null
         }
         currentCoroutineContext().ensureActive()
+        if (auto && (!settings.state.value.responses || !responses.isCurrentResponse(requestId))) {
+            scheduler.cancel(id)
+            return null
+        }
         val execution = AudioExecution(id, AudioWorkflow.BUTLER_RESPONSE, file.absolutePath, requestId = requestId,
             automatic = auto, privateRoute = private,
             createdAt = reservation?.createdAt ?: System.currentTimeMillis())
