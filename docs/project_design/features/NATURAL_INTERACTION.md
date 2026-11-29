@@ -10,6 +10,8 @@ Butler accepts voice and text input with equivalent capabilities.
 
 Orders and conversations are not separate interaction modes.
 
+Butler can answer ordinary questions without requiring a change to personal context or Daily Events.
+
 Ordinary interactions use text responses. Spoken conversational responses are outside the initial scope.
 
 ## 2. Understanding Intentions
@@ -65,6 +67,7 @@ Butler communicates according to the outcome of an interaction.
 
 | Response purpose | When applicable |
 |---|---|
+| Answer | The user asks a question. |
 | Acknowledgment | A request has been understood or successfully handled. |
 | Clarification | Essential information is missing. |
 | Confirmation | A decision requires user approval. |
