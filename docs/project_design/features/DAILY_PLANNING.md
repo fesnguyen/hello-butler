@@ -55,6 +55,8 @@ Examples:
 
 Changes must be reflected in subsequent planning, reminders and briefings.
 
+Subsequent planning must preserve user adjustments and must not recreate cancelled Daily Events for the same day unless the user explicitly requests their restoration. This does not prevent generating applicable occurrences on later dates.
+
 Distinguish changes to individual Daily Events from changes to their underlying personal context.
 
 For example, given a five-day gym commitment:
@@ -152,7 +154,7 @@ Upcoming Events represent existing personal context rather than independently ma
 
 ### Eligibility
 
-An Upcoming Event must have an eligible time range extending beyond the current day.
+An Upcoming Event must have an eligible time range extending beyond the current day. Evaluate eligibility and day boundaries using the user's local date.
 
 | Context eligibility | Presentation |
 |---|---|
