@@ -1,0 +1,83 @@
+# Natural Interaction
+
+## Purpose
+
+Allow the user to communicate naturally with Butler without needing to understand application commands or interaction modes.
+
+## 1. Unified Interaction
+
+Butler accepts voice and text input with equivalent capabilities.
+
+Orders and conversations are not separate interaction modes.
+
+Ordinary interactions use text responses. Spoken conversational responses are outside the initial scope.
+
+## 2. Understanding Intentions
+
+Butler interprets messages using relevant personal context, recent conversations and current circumstances.
+
+A single message may contain multiple intentions.
+
+**Example:**
+
+User: “I love going to the beach, and I'm going there tomorrow at 4 PM.”
+
+Expected behavior:
+
+- Remember the beach preference.
+- Record the beach visit as time-bound personal context applicable tomorrow at 4 PM.
+- Present the visit in Upcoming Events according to `DAILY_PLANNING.md`.
+- Acknowledge both outcomes.
+
+## 3. Decision-Making
+
+Butler independently determines flexible details when sufficient information is available.
+
+Clarification is required only when essential information cannot reasonably be determined.
+
+| User request | Expected behavior |
+|---|---|
+| I have a meeting with John this afternoon. | Ask for the meeting time. |
+| I'm going to the beach this afternoon. | Select a suitable available time. |
+| I prefer waking up at 7 AM. | Update the preference. |
+
+Feature-specific decisions must follow the requirements of the corresponding feature.
+
+## 4. Follow-up Interactions
+
+Butler understands follow-up messages in relation to the relevant previous interaction.
+
+**Example:**
+
+User: “I have a meeting with John this afternoon.”
+
+Butler: “Certainly, Sir. At what time is your meeting with John?”
+
+User: “At 3 PM.”
+
+Butler understands that 3 PM refers to the meeting and processes the request accordingly.
+
+Users can naturally correct Butler's understanding or previous decisions.
+
+## 5. Responses
+
+Butler communicates according to the outcome of an interaction.
+
+| Response purpose | When applicable |
+|---|---|
+| Acknowledgment | A request has been understood or successfully handled. |
+| Clarification | Essential information is missing. |
+| Confirmation | A decision requires user approval. |
+| Explanation | A request cannot be fulfilled or requires additional information about the outcome. |
+
+Prefer acknowledgment over unnecessary confirmation.
+
+Communicate significant decisions clearly and never claim that an unsuccessful action succeeded.
+
+Communication follows the shared language and personality requirements in `../PRODUCT_PRINCIPLES.md`.
+
+## Open Decisions
+
+- Handling interrupted or superseded interactions.
+- Handling concurrent requests.
+- Offline interaction behavior and recovery.
