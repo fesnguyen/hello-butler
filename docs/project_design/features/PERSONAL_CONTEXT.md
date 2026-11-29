@@ -64,7 +64,7 @@ Whenever Butler uses personal context, including during interactions, planning, 
 Butler must:
 
 - Use relevant and applicable context.
-- Preserve context throughout its eligible period.
+- Preserve future context before its eligible period begins and throughout that period, even when it is not applicable today.
 - Update information that has been superseded.
 - Remove expired, obsolete or no longer applicable context.
 - Preserve lasting preferences unless corrected or demonstrably irrelevant.
