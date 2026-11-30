@@ -6,26 +6,55 @@ Deliver eligible reminders, completion prompts and briefing assistance through o
 
 ## V1 behavior assessment
 
-- Retain schedule reconciliation, event-version checks and deferred Listen fallback used by `DailyEventScheduler.schedule` and `DailyEventExecutionWorker.doWork`. Replace V1 speech-oriented event completion with independently recorded delivery outcomes and explicit achievement. [V1 DailyEventScheduler.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/DailyEventScheduler.kt) · [V1 DailyEventExecution.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/DailyEventExecution.kt)
+- Retain scheduling, alarm version/trigger checks and the deferred Listen fallback. V1 `DailyEventAlarmReceiver.onReceive` checks the alarm against current state and `DailyEventExecutionWorker.doWork` offers deferred playback. Replace V1 speech-oriented event completion with independently recorded delivery outcomes and explicit achievement. [V1 DailyEventScheduler.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/DailyEventScheduler.kt) · [V1 DailyEventExecution.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/DailyEventExecution.kt)
 - Retain preparation in the background and one audible owner, focus handling and routing. V1 normal playback uses Assistant attributes and private playback uses voice communication. Validate platform routing on physical devices. [V1 DailyEventAudioWorker.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/DailyEventAudioWorker.kt) · [V1 AudioResourcePlayer.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/audio/AudioResourcePlayer.kt) · [V1 audio trace](../../project_source_of_truth/client/AUDIO_FLOW_TRACE.md)
 
 ## Detailed UI design
 
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
+
 | Surface | Advance/start phase | Completion phase | Selected or unavailable |
 |---|---|---|---|
-| Conversation block | Compact title and reminder text, left aligned under Butler content | Replace body in place with “Have you finished your morning exercise?” and inline **Completed** / **Not completed** | Both actions remain available. Show a check and selected semantics for the current value. Timestamp overlay follows [Natural Interaction](03_NATURAL_INTERACTION.md) |
+| Conversation block | Compact title and reminder text, left aligned under Butler content | Replace body in place with “Have you finished your morning exercise?” and inline **Completed** / **Not completed** | Both actions remain available. Show a check and selected semantics for the current value. Timestamp overlay follows [Natural Interaction](04_NATURAL_INTERACTION.md) |
 | Android notification | One identity for the event, title, short phase text, eligible Listen action and primary tap to app | Update the same identity, drop obsolete opening text, show completion actions and safe deep link | Respect OS permissions and channels. Never retain both phase notifications. When actions are unavailable on a launcher/device, primary tap opens the current event context |
 | Audio playback | Compact current state and Stop where applicable | No requirement to play a fresh sound on phase change before policy approval | Distinguish Preparing, Playing, Stopped and Unavailable. Add audible output only when eligible |
 
 Animation is lightweight and does not reflow the event block. A successful user change to Completed plays a brief flying heart; a change to Not completed plays a brief large thumbs-up. With reduced motion use static equivalent feedback. Record/consume animation effects only for a deliberate local user action. An action from the Android notification outside a visible app updates its selected state there, without a delayed animation on app launch.
 
-### Morning exercise phase wireframe
+### Morning exercise phase wireframes
 
-| Band | 06:25 opening | 06:45 confirmation | After choosing Completed |
-|---|---|---|---|
-| Same conversation block, leading edge | **Morning exercise** · Begins in five minutes. | **Have you finished your morning exercise?** | **Have you finished your morning exercise?** |
-| Inline actions below the question | | **Completed** · **Not completed** | **✓ Completed** · **Not completed** |
-| Android notification | One opening notification | Same event's completion notification | Same event with the current selection indicated on supported surfaces |
+The outer conversation uses the [shared conversation layout](04_NATURAL_INTERACTION.md#conversation-screen-wireframes). Each panel below occupies the same event identity. Shapes indicate local controls, not exact pixel size.
+
+~~~text
+Opening reminder                      Confirmation with unknown achievement
++--------------------------------+    +--------------------------------+
+| Morning exercise               |    | Have you finished your         |
+| Begins in five minutes.        |    | morning exercise?              |
+|                                |    | [Completed]  [Not completed]   |
++--------------------------------+    +--------------------------------+
+
+Completed selected                    Corrected to Not completed
+         heart rises once                   large thumbs-up once
++--------------------------------+    +--------------------------------+
+| Have you finished your         |    | Have you finished your         |
+| morning exercise?              |    | morning exercise?              |
+| [✓ Completed] [Not completed]  |    | [Completed] [✓ Not completed]  |
++--------------------------------+    +--------------------------------+
+~~~
+
+The animation is an overlay beside the tapped control and does not add a row or persist. A correction in either direction plays the effect for the newly accepted selection. A device with reduced motion shows static feedback. Restart shows selected state with no effect.
+
+~~~text
+Android notification drawer            The same notification at next phase
++--------------------------------+    +--------------------------------+
+| Hello Butler                   |    | Hello Butler                   |
+| Morning exercise               |    | Morning exercise               |
+| Begins in five minutes.        |    | Have you finished?             |
+| [Listen if eligible]           |    | [Completed]  [Not completed]   |
++--------------------------------+    +--------------------------------+
+~~~
+
+The notification update replaces the opening body under the same event identity. Notify, sound and available actions depend on the device and approved phase policy. Returning to the app shows the current event without replaying the notification or confirmation effect.
 
 ## Detailed user interaction
 

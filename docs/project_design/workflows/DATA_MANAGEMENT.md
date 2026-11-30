@@ -51,4 +51,4 @@ Define storage, identifiers, change ordering, synchronization protocol, conflict
 
 ## Unified timeline ownership
 
-Conversation messages retain their own timestamps. Event blocks are derived from Daily Events by stable ID. Changes and corrections update the source event and all affected surfaces. See [Natural Interaction](../implementation/03_NATURAL_INTERACTION.md) for display and the [roadmap](../implementation/README.md#open-product-decisions) for visibility and ordering policy.
+Conversation messages retain their own timestamps. Event blocks are derived from Daily Events by stable ID. The [implementation roadmap](../implementation/README.md#delivery-order-and-dependencies) stages context persistence and retrieval before natural-interaction learning. Changes and corrections update the source event and all affected surfaces. See [Natural Interaction](../implementation/04_NATURAL_INTERACTION.md) for display and the [roadmap](../implementation/README.md#open-product-decisions) for visibility and ordering policy.

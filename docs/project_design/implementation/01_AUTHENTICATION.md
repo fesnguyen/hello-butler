@@ -8,9 +8,11 @@ Register or sign in with email/password or Google, restore an existing session, 
 
 - `AuthContent` places the Google button above the email form and toggles registration on the same screen. Retain the layout, password reveal control and inline validation. [V1 AuthScreen.kt](../../../client/app/src/main/java/com/hellobutler/app/auth/AuthScreen.kt)
 - `restoreSession` retains local access on a transient refresh failure. `refreshAfterUnauthorized` coalesces refresh and `logout` invalidates the session locally even on request failure. Retain the outcomes, and give the user clearer recovery feedback. [V1 AuthRepository.kt](../../../client/app/src/main/java/com/hellobutler/app/auth/AuthRepository.kt) · [SecureSessionStore.kt](../../../client/app/src/main/java/com/hellobutler/app/auth/SecureSessionStore.kt)
-- `register`, `google`, `refresh` and `logout` establish the account/session capabilities to preserve. Read V1's Google reuse/linking behavior as a reference for the pending V2 identity policy. [V1 auth service](../../../backend/app/application/auth/service.py)
+- `register`, `google`, `refresh` and `logout` establish the account/session capabilities to preserve. V1 requires a verified Google email, reuses a matched provider subject, and rejects an unlinked Google identity when that email already exists. Keep server-side identity verification. V2 migration and any new linking behavior require approval. [V1 auth service](../../../backend/app/application/auth/service.py)
 
 ## Detailed UI design
+
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
 
 | Region | Sign in | Create account | Restoring / offline |
 |---|---|---|---|
@@ -20,6 +22,36 @@ Register or sign in with email/password or Google, restore an existing session, 
 | Footer | **Create an account** | **Back to sign in** | Retry when useful |
 
 Scroll the form above the keyboard on short screens. Email uses the email keyboard and Next focuses Password. Password uses a masked field and Done submits when valid. The eye announces Show/Hide password. Highlight invalid fields with text and move accessibility focus to the first invalid field. During a pending request show progress on the active action, disable other submissions and let the system cancel a Google picker. On retry keep input in the current screen, with the password masked. Never persist a draft password across process death.
+
+### Login and registration wireframes
+
+~~~text
+Sign in                               Registration
++--------------------------------+    +--------------------------------+
+|          Butler mark           |    |          Butler mark           |
+|          Welcome back          |    |      Create your account       |
+|    [ Continue with Google ]    |    |    [ Continue with Google ]    |
+|          or use email          |    |          or use email          |
+| Email     [ex@example.com   ]  |    | Email     [                  ] |
+| Password  [••••••••   Show ]   |    | Password  [••••••     Show ]   |
+|                                |    | Use at least 8 characters.     |
+|           [ Sign in ]          |    |       [ Create account ]       |
+|      [ Create an account ]     |    |        [ Back to sign in ]     |
++--------------------------------+    +--------------------------------+
+~~~
+
+The form and footer scroll together above the IME. The registration example shows an inline validation error. For a rejected sign-in, show “Email or password is incorrect” directly above Sign in. A connection failure uses the same space with Retry. Continue with Google opens the Android account picker over the current form. When it returns an account, show progress at that button until verification completes. Dismissing the picker returns to the form and preserves its draft.
+
+~~~text
+Google account picker                 Sign-in failure
++--------------------------------+    +---------------------------------+
+| Choose an account   [Close]    |    | Welcome back                    |
+| ex@example.com                 |    | Email     [ex@example.com   ]   |
+| [Use another account]          |    | Password  [••••••••   Show ]    |
++--------------------------------+    | Email or password is incorrect. |
+                                      |          [ Sign in ]            |
+                                      +---------------------------------+
+~~~
 
 ## Detailed user interaction
 

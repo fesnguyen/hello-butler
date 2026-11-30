@@ -1,4 +1,4 @@
-# 04 · Personal Context
+# 03 · Personal Context
 
 ## Objective and scope
 
@@ -6,10 +6,12 @@ Let Butler learn relevant facts, routines, preferences, commitments and temporar
 
 ## V1 behavior assessment
 
-- Retain direct Notes and Preferences with Add/Edit/Delete, concise rows and quick Notes entry. V1's manageable subset is exposed by `list_context`, `save_context` and `delete_context`; V2 also exposes relevant learned routines, commitments and temporary context under Personal Context. [V1 SavedContextEditor.kt](../../../client/app/src/main/java/com/hellobutler/app/ui/settings/SavedContextEditor.kt) · [V1 App.kt quick-note destination](../../../client/app/src/main/java/com/hellobutler/app/ui/App.kt) · [V1 user_settings.py](../../../backend/app/application/user_settings.py)
+- Retain direct Add/Edit/Delete and the quick-note editor. V1 groups notes and preferences on one settings surface. The V2 design adapts these as filters over the expanded model. V1's manageable subset is exposed by `list_context`, `save_context` and `delete_context`; V2 also exposes relevant learned routines, commitments and temporary context under Personal Context. [V1 SavedContextEditor.kt](../../../client/app/src/main/java/com/hellobutler/app/ui/settings/SavedContextEditor.kt) · [V1 App.kt quick-note destination](../../../client/app/src/main/java/com/hellobutler/app/ui/App.kt) · [V1 user_settings.py](../../../backend/app/application/user_settings.py)
 - Retain normalized calendar periods and occurrence scope as business ideas. Replace implementation-specific parsing or text matching with stable-ID, revision-checked operations. [V1 normalize_context_period](../../../backend/app/application/context_temporal.py) · [V1 context actions](../../../backend/app/application/butler/actions/user_context.py)
 
 ## Detailed UI design
+
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
 
 | Surface | Header | Body | Footer and states |
 |---|---|---|---|
@@ -18,6 +20,51 @@ Let Butler learn relevant facts, routines, preferences, commitments and temporar
 | Quick Note | Title and Close in compact sheet/overlay | Focused multiline Note editor. A main-app Notes entry may show recent saved notes below the same editor when space permits | Save remains disabled for whitespace-only drafts. Show Saving, Saved locally, or a recoverable error near the footer |
 
 Dates appear in the user's locale. An indefinite preference does not show empty date fields. Show active choices with semantics and text, and allow wrapping at large font sizes. A stale conflict shows the pending proposal and current accepted value, with an explicit way to review rather than an unexplained reversion.
+
+### List, editor and Quick Note wireframes
+
+~~~text
++--------------------------------+    +--------------------------------+
+| [Back] Personal Context  [Add] |    | [Back] Edit routine            |
++--------------------------------+    +--------------------------------+
+| [All] [Notes] [Preferences]    |    | Category    Routine        [v] |
+|                                |    | Description                    |
+| Notes                          |    | [ I work from 09:00 to 18:00 ] |
+| Buy charger    Pending sync >  |    | Starts on   [1 December]       |
+|                                |    | Repeats     [Mon–Fri]          |
+| Preferences                    |    | Ends        [No end]           |
+| I prefer waking at 06:00    >  |    |                                |
+|                                |    | [Delete]                       |
+| Routines and commitments       |    +--------------------------------+
+| Work · Mon–Fri              >  |    | [Cancel]              [Save]   |
+| Day off · 4 December        >  |    +--------------------------------+
++--------------------------------+
+~~~
+
+~~~text
++--------------------------------+    +---------------------------------+
+| Quick Note             [Close] |    | Review sync conflict            |
+| [ Buy a USB-C charger       ]  |    | Accepted: wake at 06:00         |
+| [                           ]  |    | Your edit: wake at 07:00        |
+|                  [Save note]   |    | [Keep accepted]   [Review edit] |
++--------------------------------+    +---------------------------------+
+| Android keyboard if open       |
++--------------------------------+
+~~~
+
+Settings Notes and Preferences open this list with the matching filter selected. Add starts the same editor with a new record and a category from the current filter when applicable. Temporary context shows a date range instead of recurrence by default. Routines can show repeat controls. The list, fields and review body scroll below a fixed header, and editor actions remain reachable above the IME.
+
+~~~text
+Add temporary context                 Preferences filter
++--------------------------------+    +--------------------------------+
+| [Back] Add context             |    | [Back] Personal Context  [Add] |
+| Category [Temporary       v]   |    | [All] [Notes] [✓ Preferences]  |
+| [ Taking a few days off    ]   |    |                                |
+| Starts [4 Dec]  Ends [6 Dec]   |    | I prefer waking at 06:00    >  |
++--------------------------------+    | I enjoy walking in the park >  |
+| [Cancel]         [Save]        |    +--------------------------------+
++--------------------------------+
+~~~
 
 ## Detailed user interaction
 

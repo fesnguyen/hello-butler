@@ -2,15 +2,17 @@
 
 ## Objective and scope
 
-Let the user edit their display name, see their account and credits, choose a TTS provider, and control Butler speech and device playback gain. Settings provides navigation into [Personal Context](04_PERSONAL_CONTEXT.md) and the logout action from [Authentication](01_AUTHENTICATION.md). Purchasing credits, changing email, and configuring the administrator's sequence are outside this feature.
+Let the user edit their display name, see their account and credits, choose a TTS provider, and control Butler speech and device playback gain. Settings provides navigation into [Personal Context](03_PERSONAL_CONTEXT.md) and the logout action from [Authentication](01_AUTHENTICATION.md). Purchasing credits, changing email, and configuring the administrator's sequence are outside this feature.
 
 ## V1 behavior assessment
 
-- Keep the editable Name, read-only Email and Credits, provider choices, Notes and Preferences sections, and explicit account save. Preserve profile fields when refresh fails. [V1 UserSettingsScreen and TtsChoice](../../../client/app/src/main/java/com/hellobutler/app/ui/settings/UserSettingsScreen.kt) · [V1 UserSettingsService.get/update](../../../backend/app/application/user_settings.py)
+- Retain editable Name, read-only Email and Credits, provider choices, and explicit account Save. V1 combines Notes & Preferences and embeds Sound & Voice. V2 proposes filtered Context entries and a dedicated Sound & Voice destination. [V1 UserSettingsScreen and TtsChoice](../../../client/app/src/main/java/com/hellobutler/app/ui/settings/UserSettingsScreen.kt) · [V1 UserSettingsService.get/update](../../../backend/app/application/user_settings.py)
 - Keep the device-local 0–100% gain and one sample per slider adjustment in `SoundVoiceSection`, plus the three automatic speech controls. They're separate from system volume and manual replay. [V1 SoundVoiceSection.kt](../../../client/app/src/main/java/com/hellobutler/app/ui/settings/SoundVoiceSection.kt) · [V1 SoundVoiceSettings.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/audio/SoundVoiceSettings.kt)
-- `SpeechService._choose` uses account credit and chosen method when preparing speech. Retain the choice and insufficient-credit fallback, with V2 content/version safety. [V1 speech.py](../../../backend/app/application/speech.py) · [V1 TTS reference](../../project_source_of_truth/backend/TTS.md)
+- `SpeechService._choose` uses account credit and chosen method when preparing speech. Retain the choice and insufficient-credit fallback, and preserve authoritative backend accounting. V1 checks and reserves a paid charge in `_choose`, uses Open Source if the balance is insufficient, and has a `_refund` path for failed paid generation. V2 retains the behavior and defines its own audio identity and validation. [V1 speech.py](../../../backend/app/application/speech.py) · [V1 TTS reference](../../project_source_of_truth/backend/TTS.md)
 
 ## Detailed UI design
+
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
 
 | Position | Contents |
 |---|---|
@@ -21,6 +23,31 @@ Let the user edit their display name, see their account and credits, choose a TT
 | Last | **Notes**, **Preferences**, **Personal Context** entry rows and **Sign out** |
 
 On narrow layouts use one scroll column. Keep account errors adjacent to the form, show a slim refresh indicator above loaded content, and preserve existing values during refresh. Each switch has a label, current state and screen-reader semantics. Device switches and slider apply immediately. Retained V1 starting values for review are 70% gain, reminders off, responses off and briefings on. The slider announces percentage and supports keyboard/accessibility increments. Name uses a single-line keyboard; Next/Done dismisses keyboard without an implicit save. Returning with unsaved account edits offers Keep editing or Discard.
+
+### Account and Sound & Voice wireframes
+
+~~~text
++--------------------------------+    +--------------------------------+
+| [Back] User Settings           |    | [Back] Sound & Voice           |
++--------------------------------+    +--------------------------------+
+| Account                 scroll |    | Butler volume             70%  |
+| Name   [ Ex                  ] |    | [-------------o-------]        |
+| Email    ex@example.com        |    | Preview plays while adjusting. |
+| Credits  24                    |    |                                |
+|                                |    | Speak reminders aloud     Off  |
+| TTS method                     |    | Speak Butler responses    Off  |
+| (o) Open Source  ( ) OpenAI    |    | Speak daily briefings      On  |
+|        [ Save settings ]       |    |                                |
+|                                |    | Text and manual Listen remain  |
+| Sound & Voice              [>] |
+| Personal Context           [>] |    | available.                     |
+| Notes                      [>] |    +--------------------------------+
+| Preferences                [>] |
+| [ Sign out ]                   |
++--------------------------------+
+~~~
+
+The app bar stays fixed. The settings list scrolls and keeps Save next to the account fields. Show the selected provider and effective fallback as separate text. The sound screen illustrates V1 values for review. Only expose controls once their underlying capabilities work. During preview, the percentage and thumb update live, and stopping the adjustment stops the sample.
 
 ## Detailed user interaction
 

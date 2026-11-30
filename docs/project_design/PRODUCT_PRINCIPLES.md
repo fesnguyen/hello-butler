@@ -116,8 +116,8 @@ Cross-feature requirements reference the responsible feature rather than duplica
 
 Open decisions are not approved requirements and must be resolved before implementing the affected behavior.
 
-Detailed implementation specs define observable behavior. Feature implementation plans choose classes, storage and APIs within the approved constraints.
+Detailed implementation specs define observable behavior and reference the [shared UI design](implementation/UI_DESIGN.md) for common conventions. Feature implementation plans choose classes, storage and APIs within the approved constraints.
 
 ## 9. Conversation and achievement
 
-Keep one compact conversation and use Daily Events for direct event management. Acknowledge achievements without shaming the user for unfinished activities. See [Natural Interaction](implementation/03_NATURAL_INTERACTION.md), [Daily Event Management](implementation/05_DAILY_EVENT_MANAGEMENT.md), and [Event Execution](implementation/08_EVENT_EXECUTION.md) for detailed presentation and feedback rules.
+Keep one compact conversation and use Daily Events for direct event management. Acknowledge achievements without shaming the user for unfinished activities. See [Natural Interaction](implementation/04_NATURAL_INTERACTION.md), [Daily Event Management](implementation/05_DAILY_EVENT_MANAGEMENT.md), and [Event Execution](implementation/08_EVENT_EXECUTION.md) for detailed presentation and feedback rules.

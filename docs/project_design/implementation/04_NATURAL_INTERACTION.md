@@ -1,4 +1,4 @@
-# 03 · Natural Interaction
+# 04 · Natural Interaction
 
 ## Objective and scope
 
@@ -6,29 +6,80 @@ Provide one compact chronological conversation for typed messages, faithful tran
 
 ## V1 behavior assessment
 
-- Keep V1's press/release capture, visible recording feedback, listen cue, short/silent capture guard and explicit cancellation. Keep the widget's accessible tap-to-start route. Adapt V1's overlay into the primary conversation and remove the separate Order control. [V1 MainScreen.startCapture/finishCapture/cancelCapture](../../../client/app/src/main/java/com/hellobutler/app/ui/main/MainScreen.kt) · [V1 ButlerControlBar](../../../client/app/src/main/java/com/hellobutler/app/ui/main/ButlerControls.kt)
-- Keep pending indicators and text-first rendering independent of audio download. Replace the three-mode input contract with one purpose and two media types. Consult request supersession boundaries and durable request handling. [V1 ButlerRepository](../../../client/app/src/main/java/com/hellobutler/app/data/repository/ButlerRepository.kt) · [V1 requests.py](../../../backend/app/application/butler/requests.py)
+- Keep V1's press/release capture, visible recording feedback, listen cue, short/silent capture guard and explicit cancellation. V1's widget starts a tap-style Talk session through the resumed app. V2 retains the handoff and proposes an equivalent accessible in-app tap control. Adapt V1's overlay into the primary conversation and remove the separate Order control. [V1 MainScreen.startCapture/finishCapture/cancelCapture](../../../client/app/src/main/java/com/hellobutler/app/ui/main/MainScreen.kt) · [V1 ButlerControlBar](../../../client/app/src/main/java/com/hellobutler/app/ui/main/ButlerControls.kt)
+- Keep the pending indicators and text-first rendering. V1 `persistCompleted` and `ensureAudio` handle result persistence and audio readiness separately. Replace the three-mode input contract with one purpose and two media types. Consult request supersession boundaries and durable request handling. [V1 ButlerRepository](../../../client/app/src/main/java/com/hellobutler/app/data/repository/ButlerRepository.kt) · [V1 requests.py](../../../backend/app/application/butler/requests.py)
 
 ## Detailed UI design
+
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment. **Day** is the Daily Events shortcut, and the gear opens Settings.
 
 | Position | Default | Selected block / active action |
 |---|---|---|
 | Top app bar | Hello Butler · Quick Note, Daily Events and Settings actions | Header stays stable while conversation scrolls |
 | Timeline upper/middle | Left Butler bubbles and event blocks, right user bubbles. Compact wrapping text; no repeated avatars, sender labels or always-visible time | A timestamp appears immediately above the selected item as an overlay in the viewport. The row keeps its original size and neighbors keep their positions |
-| Timeline tail | Latest entries, with pending/failed state beside its own message | New entries follow when already near bottom. Preserve the reading position while viewing older messages, and offer a way to jump to the latest |
+| Timeline tail | Latest entries, with pending/failed state beside its own message | New entries follow when already near the bottom. Preserve the reading position while viewing older messages, and offer a way to jump to the latest |
 | Footer | **Talk** and **Text** above the navigation inset | Talk swaps to Listening and Cancel feedback. Text opens an inline keyboard-aware composer with draft, Send and Cancel. Keep the timeline visible |
 
 Tapping non-control content selects the item, tapping again clears it, and another block replaces the selection. A control inside a block performs its own action. If text view is at the top edge, render the timestamp in the overlay layer over the nearest available inset without moving the list. Layer the selected timestamp without shifting rows; clamp it to the visible timeline edge if necessary. Preserve text hierarchy at large font sizes; wrap action labels or flow to another line. Expose sender, time, pending state and event actions in accessibility semantics even when visually compact. Pulling up the keyboard keeps the focused composer and Send visible. Empty history shows one brief invitation to Talk or Text.
 
-### Timeline wireframe
+### Conversation screen wireframes
 
-| Band | Default layout | With Morning exercise selected |
-|---|---|---|
-| App bar | **Hello Butler** · Quick Note · Daily Events · Settings | Same |
-| User message row | ← empty space · **Do I have time to exercise?** → | Same row |
-| Butler response row | ← **Yes, the morning looks clear.** · empty space → | Same row |
-| Event row | ← **Morning exercise** · Begins in five minutes. | Same row and height. Overlay **06:25** above its leading edge; no list row is inserted |
-| Composer | **Talk** · **Text** | Same |
+~~~text
+Empty                                 Normal
++--------------------------------+    +--------------------------------+
+| Hello Butler   [Note][Day][⚙]  |    | Hello Butler   [Note][Day][⚙]  |
++--------------------------------+    +--------------------------------+
+|                                |    |        What do I have today?   |
+|                                |    |                                |
+|     What can I help with?      |    | Two work sessions and English  |
+|                                |    | practice.                      |
+|                                |    |                                |
+|                                |    | [ Morning exercise           ] |
+|                                |    | [ Begins in five minutes.    ] |
++--------------------------------+    +--------------------------------+
+|     [Talk]         [Text]      |    |     [Talk]         [Text]      |
++--------------------------------+    +--------------------------------+
+~~~
+
+~~~text
+Active recording                      Text composer
++--------------------------------+    +---------------------------------+
+| Hello Butler   [Note][Day][⚙]  |    | Hello Butler   [Note][Day][⚙]   |
++--------------------------------+    +---------------------------------+
+| Scrolling conversation         |    | Shortened scrolling timeline    |
+|                                |    +---------------------------------+
+|                                |    | [ Remind me at six     ] [Send] |
++--------------------------------+    | [Cancel]                        |
+| [Listening… 00:03]    [Cancel] |    +---------------------------------+
+| Release to send                |    | Android keyboard                |
++--------------------------------+    +---------------------------------+
+~~~
+
+An accessible tap recording places **Stop and send** beside Cancel instead of a hold hint. Permission denial leaves Text available and explains how to enable the mic. In text composition Send is disabled for a blank draft. The timeline is the scroll area and the controls shown below the divider stay fixed above the IME.
+
+~~~text
+Online pending              Offline pending             Failed
++-----------------------+    +------------------------+    +-----------------------+
+|       How is my day?  |    |       How is my day?   |    |       How is my day?  |
+|       Processing…     |    |                        |    |       Could not send  |
+|                       |    | Waiting for connection |    |       [Retry]         |
++-----------------------+    +------------------------+    +-----------------------+
+| [Talk]        [Text]  |    | [Talk off] [Text off]  |    | [Talk]        [Text]  |
++-----------------------+    +------------------------+    +-----------------------+
+~~~
+
+The pending and failure labels attach to that request. The offline label reads **Waiting for connection** in the app and appears once. Status never appears as a Butler message. Retry reconciles the same request identity when the result is uncertain.
+
+~~~text
+Unselected                            Selected
+|          Earlier message       |    |          Earlier message       |
+|                                |    |  06:25 (overlay above block)   |
+| [ Morning exercise           ] |    | [ Morning exercise           ] |
+| [ Begins in five minutes.    ] |    | [ Begins in five minutes.    ] |
+|          Next message          |    |          Next message          |
+~~~
+
+The selected example uses the same row boundaries. Render the timestamp in the overlay layer, with no additional item or remeasure. Exact first visibility and ordering anchor for event blocks are open. See the [achievement phase wireframes](08_EVENT_EXECUTION.md#morning-exercise-phase-wireframes) and the [Morning Brief](09_MORNING_BRIEF.md#briefing-and-administrator-wireframes) and [Evening Summary](10_EVENING_SUMMARY.md#summary-wireframes) block variants.
 
 ## Detailed user interaction
 
@@ -49,7 +100,7 @@ Both media types have the same intent capabilities. Use relevant known context a
 
 1. Accept eligible text/audio and persist its request ID and canonical input reference. Supersede older unfinished natural requests only after validation.
 2. Backend gathers relevant account-scoped context and record revisions. Run one processing attempt and obtain transcript when applicable, decisions and provisional response.
-3. Apply accepted actions via [Context](04_PERSONAL_CONTEXT.md) or [Task Fulfillment](06_BUTLER_TASK_FULFILLMENT.md), checking cancellation and revisions at the mutation boundary.
+3. Apply accepted actions via [Context](03_PERSONAL_CONTEXT.md) or [Task Fulfillment](06_BUTLER_TASK_FULFILLMENT.md), checking cancellation and revisions at the mutation boundary.
 4. Persist actual outcomes and canonical reply. Reconcile the timeline by ID through retry, restart or any delivery channel. Speech may prepare independently without blocking the reply.
 
 ## Information and state requirements

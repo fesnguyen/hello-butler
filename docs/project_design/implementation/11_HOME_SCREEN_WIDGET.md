@@ -2,7 +2,7 @@
 
 ## Objective and scope
 
-Provide a compact launcher surface for the latest Butler response and quick actions Open, Talk, Quick Note, Listen Aloud and private playback. Use the same account, conversation, context and player as the app. Depends on [Authentication](01_AUTHENTICATION.md), [Natural Interaction](03_NATURAL_INTERACTION.md), [Personal Context](04_PERSONAL_CONTEXT.md) and shared audio from [Event Execution](08_EVENT_EXECUTION.md).
+Provide a compact launcher surface for the latest Butler response and quick actions Open, Talk, Quick Note, Listen Aloud and private playback. Use the same account, conversation, context and player as the app. Depends on [Authentication](01_AUTHENTICATION.md), [Natural Interaction](04_NATURAL_INTERACTION.md), [Personal Context](03_PERSONAL_CONTEXT.md) and shared audio from [Event Execution](08_EVENT_EXECUTION.md).
 
 ## V1 behavior assessment
 
@@ -10,6 +10,8 @@ Provide a compact launcher surface for the latest Butler response and quick acti
 - Retain the focused Note editor, keyboard resizing and playback-label changes. V1 playback supports `As a Call` as a private route for the same response. Give no guarantee of routing if Android cannot provide the requested route. [V1 WidgetNoteActivity.kt](../../../client/app/src/main/java/com/hellobutler/app/widget/WidgetNoteActivity.kt) · [V1 AudioResourcePlayer.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/audio/AudioResourcePlayer.kt) · [V1 widget reference](../../project_source_of_truth/client/HOME_SCREEN_WIDGET.md)
 
 ## Detailed UI design
+
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
 
 | Launcher band | Left | Center / full width | Right |
 |---|---|---|---|
@@ -21,7 +23,35 @@ Provide a compact launcher surface for the latest Butler response and quick acti
 
 Use launcher-reported bounds, preserve reachable Open on small sizes and prioritize readable response and the action row as space permits. Narrow controls may wrap or use labeled icons. Never require hover. Distinguish initial loading from an authenticated empty state (“No Butler response yet”). A cached signed-in response remains visible offline. Large font handling and screen-reader labels must include current playback state. Multiple widgets reflect the same data while each retains its own layout bounds.
 
-Quick Note opens a focused compact overlay: title and Close at top, multiline text in the center, inline error below, Save at bottom above the IME. The overlay follows the same draft and sync rules as [Personal Context](04_PERSONAL_CONTEXT.md).
+Quick Note opens a focused compact overlay: title and Close at top, multiline text in the center, inline error below, Save at bottom above the IME. The overlay follows the same draft and sync rules as [Personal Context](03_PERSONAL_CONTEXT.md).
+
+### Launcher and Quick Note wireframes
+
+~~~text
+Small                        Normal (~4×4)                      Large / long response
++----------------------+    +------------------------------+    +---------------------------------------+
+| Hello Butler  [Home] |    | Hello Butler          [Home] |    | Hello Butler                 [Home]   |
+| Short response       |    | Latest Butler response       |    | Longer latest Butler response         |
+| [Open][Talk][Note]   |    | Take a jacket this morning.  |    | More lines in this bounded viewport   |
++----------------------+    |                              |    | More content…                 scroll  |
+                            | [Listen Aloud] [Private]     |    |                                       |
+                            | [Open]   [Talk]       [Note] |    | [Stop · Playing]  [Private Listen]    |
+                            +------------------------------+    | [Open]       [Talk]      [Quick Note] |
+                                                                +---------------------------------------+
+~~~
+
+The larger response viewport scrolls independently of playback and quick actions. The active route shows **Preparing · Stop** or **Stop · Playing**. If there is no ready audio, show a disabled action or unavailable state without hiding text. On a launcher below the comfortable minimum, preserve Home/Open first and honor approved sizing policy.
+
+~~~text
+Empty / loading                    Signed out
++-----------------------------+    +-----------------------------+
+| Hello Butler         [Home] |    | Hello Butler         [Home] |
+| No Butler response yet.     |    | Sign in to use Butler.      |
+| [Open] [Talk]  [Quick Note] |    |           [Open]            |
++-----------------------------+    +-----------------------------+
+~~~
+
+Loading replaces the empty copy with “Loading…” only while resolving the signed-in response. For Quick Note, use the [context editor wireframe](03_PERSONAL_CONTEXT.md#list-editor-and-quick-note-wireframes) as a launcher overlay, with Save above the keyboard. Close returns to the launcher.
 
 ## Detailed user interaction
 

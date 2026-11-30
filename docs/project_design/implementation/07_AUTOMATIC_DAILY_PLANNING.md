@@ -2,14 +2,16 @@
 
 ## Objective and scope
 
-Prepare the user's next local day automatically during the night and maintain only affected portions after changes. Recover useful remaining events after failure. Own plan orchestration and accepted occurrence relationships. [Personal Context](04_PERSONAL_CONTEXT.md) owns applicability, [Daily Events](05_DAILY_EVENT_MANAGEMENT.md) owns direct edits, and [Morning Brief](09_MORNING_BRIEF.md) owns personalized briefing content and presentation.
+Prepare the user's next local day automatically during the night and maintain only affected portions after changes. Recover useful remaining events after failure. Own plan orchestration and accepted occurrence relationships. [Personal Context](03_PERSONAL_CONTEXT.md) owns applicability, [Daily Events](05_DAILY_EVENT_MANAGEMENT.md) owns direct edits, and [Morning Brief](09_MORNING_BRIEF.md) owns personalized briefing content and presentation.
 
 ## V1 behavior assessment
 
-- V1's `prepare` loads inputs, normalizes proposals, and persists planned occurrences under a planning coordination boundary. Keep the use of existing events and applicable context, the separation of normalization and persistence, and targeted recovery. [V1 planning/service.py](../../../backend/app/application/planning/service.py)
+- V1's `prepare` loads inputs, normalizes the proposed schedule, generates the Morning Brief in a separate call, then persists the schedule and briefing together. Keep the use of existing events and applicable context, the separation of normalization and persistence, and targeted recovery. [V1 planning/service.py](../../../backend/app/application/planning/service.py)
 - V1 exposes client nightly synchronization and a manual `recreateTodayPlan` action. V2 starts scheduled preparation on the backend independently of the device and removes the manual generate/recreate affordance. [V1 NightlyPlanSync.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/NightlyPlanSync.kt) · [V1 MainViewModel.kt](../../../client/app/src/main/java/com/hellobutler/app/ui/main/MainViewModel.kt)
 
 ## Detailed UI design
+
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
 
 | Region | Normal | Not yet prepared / unavailable |
 |---|---|---|
@@ -18,6 +20,21 @@ Prepare the user's next local day automatically during the night and maintain on
 | Event list and footer | Show timed and Anytime rows. Mark user edits as defined in Daily Events | Show available explicit or cached events even when preparation is incomplete. Allow data refresh and manual Add; refresh never requests planner execution just because it was tapped |
 
 The plan is a view of occurrences. No separate mandatory review, confirmation or onboarding form appears. Timelines and screen-reader state derive from the shared data. Changing date or returning to the screen preserves the appropriate scroll position.
+
+### Shared Daily Events variant
+
+Use the [Daily Events wireframes](05_DAILY_EVENT_MANAGEMENT.md#list-editor-and-commitment-wireframes). Planning changes the inline status between the fixed date bar and scrolling event list.
+
+~~~text
+| [Back] Daily Events          [Add] |
+|       Tuesday, 1 December          |
++------------------------------------+
+| Plan is being prepared…            |
+| 10:00   Client call         [⋮]    |
+|     (existing available event)     |
+~~~
+
+If data refresh fails, replace this status with **Could not refresh · Retry** and keep available rows. Retry reloads data. There is no manual plan action.
 
 ## Detailed user interaction
 

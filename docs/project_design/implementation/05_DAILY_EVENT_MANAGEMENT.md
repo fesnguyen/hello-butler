@@ -2,7 +2,7 @@
 
 ## Objective and scope
 
-Provide a dedicated surface to view, create, edit, move, cancel, delete and correct Daily Events, plus view or manage context-derived Upcoming commitments. [Event Execution](08_EVENT_EXECUTION.md) owns reminders and completion prompt delivery. [Conversation](03_NATURAL_INTERACTION.md) renders event projections and quick confirmation. [Task Fulfillment](06_BUTLER_TASK_FULFILLMENT.md) handles natural requests for the same operations.
+Provide a dedicated surface to view, create, edit, move, cancel, delete and correct Daily Events, plus view or manage context-derived Upcoming commitments. [Event Execution](08_EVENT_EXECUTION.md) owns reminders and completion prompt delivery. [Conversation](04_NATURAL_INTERACTION.md) renders event projections and quick confirmation. [Task Fulfillment](06_BUTLER_TASK_FULFILLMENT.md) handles natural requests for the same operations.
 
 ## V1 behavior assessment
 
@@ -11,6 +11,8 @@ Provide a dedicated surface to view, create, edit, move, cancel, delete and corr
 
 ## Detailed UI design
 
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
+
 | Position | Daily Events screen | Event editor |
 |---|---|---|
 | App bar | Back to conversation, **Daily Events**, selected local date, Add action | Back, **New event** or **Event details** |
@@ -18,6 +20,58 @@ Provide a dedicated surface to view, create, edit, move, cancel, delete and corr
 | Footer | Empty state offers **Add event**. Refresh feedback is inline, cached plan stays visible. Upcoming has its own empty state | **Cancel**, **Save**. Existing records offer **Cancel event** and **Delete** as separate actions, with explicit confirmation. Footer stays reachable above IME and system insets |
 
 Read-only text and playback for a briefing use the shared detail surface. Configure opens the editor with current revision and values. Back or Cancel with a changed draft offers Keep editing or Discard. Tapping an error moves focus to the affected input or opens conflict review. Hours and dates use localized pickers with a text entry alternative. Compact layouts allow cards to wrap metadata/actions and dialogs to scroll. Mark selected and pending states in text/semantics. On invalid input keep the draft and focus the first invalid field.
+
+### List, editor and commitment wireframes
+
+~~~text
++-------------------------------------+    +------------------------------------+
+| [Back] Daily Events          [Add]  |    | [Back] Edit event                  |
+|     [<]  Monday, 30 November  [>]   |    +------------------------------------+
++-------------------------------------+    | Title       [ Morning exercise  ]  |
+| Today                      scroll   |    | Description [                   ]  |
+| 06:30–06:45  Morning exercise  [⋮]  |    | Date        [ 30 November       ]  |
+| [Reminder 5 min]      Unknown       |    | Start       [ 06:30 ]      [Clear] |
+|                                     |    | End         [ 06:45 ]      [Clear] |
+| 09:00–12:00  Morning work      [⋮]  |    | Duration    15 min (derived)       |
+|                         Completed   |    | [Use duration instead]             |
+| 13:00–18:00  Afternoon work    [⋮]  |    | Achievable                    On   |
+|                     Not completed   |    | Reminder                      On   |
+| 22:00        Evening Summary   [⋮]  |    | Notify [ 5 minutes before      ]   |
+|                    Delivery pending |    | [Completed] [Not completed]        |
+|------------------------------------ |    | [Cancel event]          [Delete]   |
+| Upcoming                            |    +------------------------------------+
+| 1–4 Dec     Gym · Ongoing      [>]  |    | [Cancel]                  [Save]   |
++-------------------------------------+    +------------------------------------+
+~~~
+
+Add uses the same editor with blank fields, the selected date, and no existing-event actions. End or Duration can be entered or cleared. Show only one editable timing representation at a time so the linked value cannot conflict. A non-achievable briefing row shows delivery status, and its details show View briefing in place of the achievement controls. Reminder lead is visible and editable when enabled and a valid start exists.
+
+~~~text
+Recurring commitment                 Destructive confirmation
++------------------------------------+    +------------------------------------+
+| [Back] Upcoming commitment         |    | Delete Morning exercise?           |
+| Scope                              |    | Removes its timeline block and     |
+| (o) This one  ( ) Entire series    |    | current notification.              |
+| Title · Dates · Start / End        |    | [Keep event]             [Delete]  |
+| [Skip] [Remove]  [Cancel]   [Save] |    +------------------------------------+
++------------------------------------+
+~~~
+
+The cancellation dialog uses **Cancel event**, explains that its lifecycle row is retained, and removes active delivery. Switching recurring scope changes the confirmation copy and the affected dates. The list body shows a progress indicator while loading, “No events for this date” with Add after a successful empty load, and Retry with a concise error on load failure. Keep cached rows visible on refresh failures. The Upcoming heading and its own empty state remain below daily content.
+
+~~~text
+Add with optional timing              Cancel existing event
++------------------------------------+    +------------------------------------+
+| [Back] New event                   |    | Cancel Morning exercise?           |
+| Title [ Grocery shopping        ]  |    | Keep it in Daily Events as         |
+| Date  [ 30 November             ]  |    | cancelled and stop its delivery.   |
+| Start [ 18:00 ]                    |    | [Keep event]       [Cancel event]  |
+| End or duration [ Optional      ]  |    +------------------------------------+
+| Reminder [On]   Lead [ 5 min    ]  |
++------------------------------------+
+| [Cancel]                    [Save] |
++------------------------------------+
+~~~
 
 ## Detailed user interaction
 
@@ -28,7 +82,7 @@ Read-only text and playback for a briefing use the shared detail surface. Config
 | Change date, start, duration/end or lead time | Show the changed schedule in the editor. Clearing end/duration leaves it unknown. Disable reminder before save if no eligible start is set | Same ID and achievement on accepted reschedule. Old alarms/phase work become stale, current schedule is reconciled, and the block moves according to the approved anchor |
 | Tap Cancel event or Delete | Confirm chosen action and show pending if offline | Cancellation keeps the lifecycle record marked cancelled. Deletion hides the record and removes its block. Both withdraw notification/audio work and prevent auto-planning resurrection |
 | Tap a completion choice in details | Indicate current selection and update the event immediately after durable local success | Conversation and notifications reflect the same status. Correction stays available. Delivery outcome stays separate |
-| Edit an upcoming commitment | Choose scope first when recurring, then title/date/time or removal action | Update originating context or its exception via [Personal Context](04_PERSONAL_CONTEXT.md). Surface conflicts and keep unrelated occurrences unchanged |
+| Edit an upcoming commitment | Choose scope first when recurring, then title/date/time or removal action | Update originating context or its exception via [Personal Context](03_PERSONAL_CONTEXT.md). Surface conflicts and keep unrelated occurrences unchanged |
 
 ## Business rules
 

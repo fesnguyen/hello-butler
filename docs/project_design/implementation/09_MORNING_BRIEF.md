@@ -11,6 +11,8 @@ Wake the user at their applicable local waking time, ease them into the day and 
 
 ## Detailed UI design
 
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
+
 | Surface | Header | Content | Actions and states |
 |---|---|---|---|
 | Conversation | Left-aligned compact **Morning Brief** event block | Before delivery show relevant schedule/status when eligible for projection. Afterward show canonical text or truthful available/unavailable state for the same event | **View** when content exists and **Listen** for personalized replay when eligible. No achievement actions |
@@ -19,6 +21,43 @@ Wake the user at their applicable local waking time, ease them into the day and 
 | Administrator configuration | **Morning sequence**, active revision | Ordered rows labeled by operation, resource and wait when applicable. Select a row to edit its permitted fields. Move up/down controls support keyboard; validated errors appear on the affected row | Add step and Remove in draft, **Validate** and **Activate** in footer. Show Draft, Invalid, Activating and Active states. Failed activation preserves the existing active sequence |
 
 A missing resource disables activation, not access to the existing active configuration. The operator surface describes behavior independent of its implementation location. Compact displays wrap labels and keep the primary controls reachable without horizontal scrolling.
+
+### Briefing and administrator wireframes
+
+~~~text
+Timeline excerpt                      Read-only review
++--------------------------------+    +--------------------------------+
+| Morning Brief                  |    | [Back] Morning Brief           |
+| You have a meeting at 09:00.   |    | Monday, 30 November            |
+| [View]                [Listen] |    +--------------------------------+
++--------------------------------+    | Good morning. Your meeting is  |
+                                      | at nine. After work…           |
+                                      |                     scroll     |
+                                      +--------------------------------+
+                                      | [Listen]                       |
+                                      +--------------------------------+
+~~~
+
+Viewing leaves audio idle. A manual request changes Listen to **Preparing · Cancel**, then **Stop** during playback. If speech alone is unavailable, keep the text and report “Audio unavailable” by the footer. If personalized content is missing, show “Personalized briefing unavailable” in the body and no playback affordance for the missing content. Wake-up assistance may still have been delivered.
+
+~~~text
++----------------------------------------------+
+| [Back] Morning sequence    Active: rev 12    |
++----------------------------------------------+
+| Draft                                        |
+| 1  Greeting    Morning welcome     [↑][↓]    |
+| 2  Music       Morning playlist    [↑][↓]    |
+| 3  Wait        2 minutes           [↑][↓]    |
+| 4  Guidance    [Select resource]   [↑][↓]    |
+|    Resource required                         |
+| 5  Personalized briefing           [↑][↓]    |
+| [+ Add step]                                 |
++----------------------------------------------+
+| [Validate]                    [Activate off] |
++----------------------------------------------+
+~~~
+
+The sequence above is illustrative. Selecting a row opens only valid fields for that step and a Remove action. Scroll steps while keeping the header and footer visible. Activate is disabled for an invalid draft. Successful activation publishes the validated revision and leaves device preparation to Event Execution.
 
 ## Detailed user interaction
 

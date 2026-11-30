@@ -11,6 +11,8 @@ Reflect on the actual day, encourage the user and preview known tomorrow commitm
 
 ## Detailed UI design
 
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
+
 | Position | Eligible/ready | Pending or unavailable |
 |---|---|---|
 | Daily Events row | Time, **Evening Summary**, delivery status and detail entry | “Scheduled”, “Preparing”, or truthful unavailable status based on actual state |
@@ -19,6 +21,34 @@ Reflect on the actual day, encourage the user and preview known tomorrow commitm
 | Android notification | One relevant event identity with short preview and tap to current content | Timely generic bedtime message if personalization unavailable and notification permitted. After expiration no late automatic summary |
 
 Use ordinary text wrapping, accessible pending speech state, no repeated avatars or timestamp rows, and no heading or card growth solely from notification history. Natural follow-up uses Talk/Text in the usual composer.
+
+### Summary wireframes
+
+~~~text
+Timeline excerpt                      Read-only review
++---------------------------------+    +---------------------------------+
+| Evening Summary                 |    | [Back] Evening Summary          |
+| You completed English practice. |    | Monday, 30 November             |
+| Tomorrow: 09:00 meeting.        |    +---------------------------------+
+| [View]                [Listen]  |    | You completed English practice. |
++---------------------------------+    | Tomorrow, you have a meeting at |
+                                       | nine. Get some rest tonight.    |
+                                       |                         scroll  |
+                                       +---------------------------------+
+                                       | [Stop]  Playing                 |
+                                       +---------------------------------+
+~~~
+
+~~~text
+Offline or unavailable                Android notification fallback
++--------------------------------+    +--------------------------------+
+| Evening Summary                |    | Hello Butler                   |
+| Personalized summary           |    | Evening Summary                |
+| unavailable right now.         |    | It is approaching bedtime.     |
++--------------------------------+    +--------------------------------+
+~~~
+
+During eligible generation, show **Preparing summary…** at the event position. Read-only review uses the same Listen/Stop footer as [Morning Brief](09_MORNING_BRIEF.md#briefing-and-administrator-wireframes). Opening the notification does not start playback. Offer retry/late generation only if the policy is approved, and keep future planning independent.
 
 ## Detailed user interaction
 

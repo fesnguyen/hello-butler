@@ -2,15 +2,17 @@
 
 ## Objective and scope
 
-After milestone 1 establishes personal understanding, let Talk and Text create, edit, reschedule, cancel and retrieve events, adjust remaining activities, and manage commitments. Requirements depend on [Natural Interaction](03_NATURAL_INTERACTION.md), [Personal Context](04_PERSONAL_CONTEXT.md), [Daily Events](05_DAILY_EVENT_MANAGEMENT.md), and deterministic [Data Management](../workflows/DATA_MANAGEMENT.md). Keep automatic planning and manual editing in their own flows.
+After milestone 1 establishes personal understanding, let Talk and Text create, edit, reschedule, cancel and retrieve events, adjust remaining activities, and manage commitments. Requirements depend on [Natural Interaction](04_NATURAL_INTERACTION.md), [Personal Context](03_PERSONAL_CONTEXT.md), [Daily Events](05_DAILY_EVENT_MANAGEMENT.md), and deterministic [Data Management](../workflows/DATA_MANAGEMENT.md). Keep automatic planning and manual editing in their own flows.
 
 ## V1 behavior assessment
 
 - V1 supports action proposals for event changes and context, and sends them through a shared request lifecycle. Retain the ability to complete work asynchronously and return the actual outcome. V2 removes the need for mode-dependent authorization and replaces any inferred broad scope with explicit target rules. [V1 daily_event actions](../../../backend/app/application/butler/actions/daily_event.py) · [V1 request acceptance and completion](../../../backend/app/application/butler/requests.py)
 - V1 models Upcoming edits at occurrence or rule scope. Use that distinction for “today's” versus “all” without importing its response schema or matching heuristics. [V1 upcoming.py](../../../backend/app/application/upcoming.py)
-- V1 submits text and finished voice capture from the same main ViewModel. V2 keeps the immediate capture feedback while giving both input media the same task capabilities. [V1 MainViewModel.kt](../../../client/app/src/main/java/com/hellobutler/app/ui/main/MainViewModel.kt)
+- V1 `sendText` and `finishRecording` submit text and finished voice capture from the same main ViewModel. V2 keeps the immediate capture feedback while giving both input media the same task capabilities. [V1 MainViewModel.kt](../../../client/app/src/main/java/com/hellobutler/app/ui/main/MainViewModel.kt)
 
 ## Detailed UI design
+
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
 
 | Timeline location | Visible elements |
 |---|---|
@@ -20,6 +22,23 @@ After milestone 1 establishes personal understanding, let Talk and Text create, 
 | Footer | Existing Talk/Text composer. User responds to clarifications as regular communication. Timestamp selection and scrolling use the shared timeline |
 
 Show known event information in answer text, including time precision where relevant. Failed actions use user-facing language with a next action where helpful. No optimistic “Done” text before business acceptance.
+
+### Shared conversation variant
+
+Use the [conversation wireframes](04_NATURAL_INTERACTION.md#conversation-screen-wireframes). Only the pending/result body changes for task fulfillment.
+
+~~~text
+|    Cancel gym and add a meeting    |
+|       (ordinary user message)      |
+| I cancelled today's gym.           |
+| What time is the meeting?          |
+|                                    |
++------------------------------------+
+|       [Talk]          [Text]       |
++------------------------------------+
+~~~
+
+The accepted cancellation changes the existing event projection once. The follow-up uses the same footer and carries context for the unresolved meeting only.
 
 ## Detailed user interaction
 
