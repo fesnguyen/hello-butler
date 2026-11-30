@@ -28,7 +28,7 @@ Only allow decisions relevant to the processing purpose. Content generation does
 
 ## 3. Natural interaction
 
-Follow the input validation, supersession, offline and partial fulfillment requirements in ../features/NATURAL_INTERACTION.md. New valid interactions supersede only unfinished natural interaction work, not unrelated scheduled processing. Persist the actual delivered response and original text or faithful transcription. Ordinary responses are text.
+Follow the input validation, supersession, offline and partial fulfillment requirements in ../features/NATURAL_INTERACTION.md. New valid interactions supersede only unfinished natural interaction work, not unrelated scheduled processing. Persist the actual delivered response and original text or faithful transcription. Canonical responses are text, with optional speech governed by [User Settings](../implementation/02_USER_SETTINGS.md).
 
 ## 4. Nightly preparation
 
@@ -59,4 +59,4 @@ Define purpose-specific contracts, context selection, AI model, scheduling and r
 
 ## Interaction extension
 
-Talk and Text share one processing flow. Learn context first; extend with event fulfillment in the next milestone. Prepare event title and description during creation; deterministic notification and completion templates require no AI. Optional speech follows settings; persist actual text.
+Talk and Text use one processing entry. See [Task Fulfillment](../implementation/06_BUTLER_TASK_FULFILLMENT.md) for intent and outcome handling, and [Event Execution](../implementation/08_EVENT_EXECUTION.md) for deterministic phase copy.

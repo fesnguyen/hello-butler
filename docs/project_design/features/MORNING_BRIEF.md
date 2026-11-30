@@ -79,4 +79,4 @@ Do not automatically restart an expired or interrupted morning experience. Expli
 
 ## Unified delivery surface
 
-Morning Brief is non-achievable: one event block in the conversation, no achievement buttons. Full content is available from Daily Event details; explicit replay is distinct from automatic sequence. See implementation/09_MORNING_BRIEF.md.
+Morning Brief is non-achievable: one event block in the conversation, no achievement buttons. Full content is available from Daily Event details; explicit replay is distinct from automatic sequence. See [Morning Brief implementation](../implementation/09_MORNING_BRIEF.md) for review, playback and administrator configuration.

@@ -100,4 +100,4 @@ Use one AI invocation per interaction processing attempt, including voice transc
 
 ## Unified conversation UI
 
-Talk and Text share one timeline; no Order mode or separate overlay. Compact bubbles omit sender labels and timestamps; tapping reveals time above the block without changing height. Event blocks derive from actual Daily Events, not duplicated messages. Only completion actions are available on event blocks; direct edits belong to Daily Events. See implementation/03_NATURAL_INTERACTION.md and 08_EVENT_EXECUTION.md.
+Talk and Text share one compact timeline containing messages and projections of real Daily Events. Event blocks support quick achievement confirmation or appropriate read/listen actions, depending on the event. Use [Natural Interaction](../implementation/03_NATURAL_INTERACTION.md) for presentation and [Event Execution](../implementation/08_EVENT_EXECUTION.md) for phase behavior. Direct edits belong to Daily Events.

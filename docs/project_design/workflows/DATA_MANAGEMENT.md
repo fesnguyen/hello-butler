@@ -13,7 +13,7 @@ Related requirements: ../features/PERSONAL_CONTEXT.md, ../features/DAILY_PLANNIN
 | Preferences, routines, future commitments, temporary circumstances | Personal Context |
 | Generated daily occurrences and explicit occurrence adjustments | Daily Events |
 | Upcoming Events | Derived from Personal Context using local date |
-| Reminder settings | Associated Daily Event |
+| Reminder settings and reversible achievement | Associated Daily Event |
 | Personalized content | Accepted generation result associated with its intended event |
 | Actual delivery outcome | Daily Event Execution |
 
@@ -51,4 +51,4 @@ Define storage, identifiers, change ordering, synchronization protocol, conflict
 
 ## Unified timeline ownership
 
-Conversation messages retain their own timestamps; event blocks are derived from actual Daily Events by stable ID, not stored copies. Merge chronologically using current schedule; exact visibility and sort anchor remain open. Add/edit/delete reconcile projection and notification. Preserve achievement on edits; correction from any surface updates the same event. Direct event editing occurs only in Daily Events.
+Conversation messages retain their own timestamps. Event blocks are derived from Daily Events by stable ID. Changes and corrections update the source event and all affected surfaces. See [Natural Interaction](../implementation/03_NATURAL_INTERACTION.md) for display and the [roadmap](../implementation/README.md#open-product-decisions) for visibility and ordering policy.

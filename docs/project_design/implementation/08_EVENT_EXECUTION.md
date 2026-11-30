@@ -1,23 +1,83 @@
-# Event Execution
-
-Status: implementation specification; resolve open decisions before affected coding.
+# 08 · Event Execution
 
 ## Objective and scope
-Deliver assistance and reversible achievement confirmation through one event block.
-Implement this capability in the V2 foundation; do not implement unrelated future features.
 
-## UI design
-Compact event block in unified timeline, no sender/time label; tap reveals timestamp overlay only. Before end show title and reusable reminder text; at known end show 'Have you finished your <title>?' and two inline buttons Completed / Not completed. Keep both buttons after selection, highlight current choice; brief flying heart for completed, large thumbs-up for not completed, no extra message. Android notification uses same event identity and updates content/actions in place; dismiss obsolete opening alert. Event editing only in Daily Events.
+Deliver eligible reminders, completion prompts and briefing assistance through one event execution flow. Schedule independently of audio readiness. Record actual delivery outcomes. Depends on [Daily Events](05_DAILY_EVENT_MANAGEMENT.md) for event truth, [Settings](02_USER_SETTINGS.md) for speech preferences, and [Morning Brief](09_MORNING_BRIEF.md)/[Evening Summary](10_EVENING_SUMMARY.md) for content rules.
 
-## User interaction and business rules
-Use Butler-prepared title/description; deterministic templates for lead time and confirmation, no AI per alert. Same status from notification, timeline and detail; correction allowed, no animation on restore/sync. Reschedule reorders and invalidates old triggers, deletion removes notification/block; do not infer completion or replay expired alerts. Non-achievable events have no achievement buttons.
+## V1 behavior assessment
 
-## Technical constraints
-Project event blocks from actual event IDs; one notification identity per event, schedule revisions and idempotent delivery. Keep delivery outcomes separate. Prepare resources independently of scheduling; honor permissions and speech settings.
-Follow AGENTS.md; propose concrete implementation and verification before coding. V1 is a behavior reference, not an architecture constraint.
+- Retain schedule reconciliation, event-version checks and deferred Listen fallback used by `DailyEventScheduler.schedule` and `DailyEventExecutionWorker.doWork`. Replace V1 speech-oriented event completion with independently recorded delivery outcomes and explicit achievement. [V1 DailyEventScheduler.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/DailyEventScheduler.kt) · [V1 DailyEventExecution.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/DailyEventExecution.kt)
+- Retain preparation in the background and one audible owner, focus handling and routing. V1 normal playback uses Assistant attributes and private playback uses voice communication. Validate platform routing on physical devices. [V1 DailyEventAudioWorker.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/DailyEventAudioWorker.kt) · [V1 AudioResourcePlayer.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/audio/AudioResourcePlayer.kt) · [V1 audio trace](../../project_source_of_truth/client/AUDIO_FLOW_TRACE.md)
+
+## Detailed UI design
+
+| Surface | Advance/start phase | Completion phase | Selected or unavailable |
+|---|---|---|---|
+| Conversation block | Compact title and reminder text, left aligned under Butler content | Replace body in place with “Have you finished your morning exercise?” and inline **Completed** / **Not completed** | Both actions remain available. Show a check and selected semantics for the current value. Timestamp overlay follows [Natural Interaction](03_NATURAL_INTERACTION.md) |
+| Android notification | One identity for the event, title, short phase text, eligible Listen action and primary tap to app | Update the same identity, drop obsolete opening text, show completion actions and safe deep link | Respect OS permissions and channels. Never retain both phase notifications. When actions are unavailable on a launcher/device, primary tap opens the current event context |
+| Audio playback | Compact current state and Stop where applicable | No requirement to play a fresh sound on phase change before policy approval | Distinguish Preparing, Playing, Stopped and Unavailable. Add audible output only when eligible |
+
+Animation is lightweight and does not reflow the event block. A successful user change to Completed plays a brief flying heart; a change to Not completed plays a brief large thumbs-up. With reduced motion use static equivalent feedback. Record/consume animation effects only for a deliberate local user action. An action from the Android notification outside a visible app updates its selected state there, without a delayed animation on app launch.
+
+### Morning exercise phase wireframe
+
+| Band | 06:25 opening | 06:45 confirmation | After choosing Completed |
+|---|---|---|---|
+| Same conversation block, leading edge | **Morning exercise** · Begins in five minutes. | **Have you finished your morning exercise?** | **Have you finished your morning exercise?** |
+| Inline actions below the question | | **Completed** · **Not completed** | **✓ Completed** · **Not completed** |
+| Android notification | One opening notification | Same event's completion notification | Same event with the current selection indicated on supported surfaces |
+
+## Detailed user interaction
+
+| Action or trigger | Immediate feedback and processing | Result / recovery |
+|---|---|---|
+| Due advance reminder at 06:25 for 06:30 exercise | Validate current schedule, claim eligible phase, update event block and notification. Check settings before attempting sound | Show deterministic “Morning exercise begins in five minutes.” Offline valid prepared audio can play. Text notification remains useful if speech fails |
+| Known end 06:45 arrives | Claim eligible completion phase independently of advance delivery. Update same event block/notification | Show compact completion question. No duplicate conversation message or opening card. When achievement was already recorded, preserve it and avoid prompting again |
+| Tap Completed or Not completed | Persist shared event change and update selection. Animate only on an actual successful local change | Reflect corrected status on all surfaces and sync if offline. Same selection is idempotent. Validation conflicts surface without losing local intent |
+| Tap Listen or Stop | Use shared playback eligibility and visible status. Stop releases focus and ends the active audio | Manual playback stays independent of automatic records and timers. A stale/deleted event action is harmless. Failed audio leaves available text |
+| Tap a notification body | Resolve current account/event and open current relevant surface | If missing, show a neutral “Event unavailable” state within Daily Events or conversation. No stale action recreates it |
+
+## Business rules
+
+Claim an automatic phase only when actionable, current and timely. Scheduling identity includes event ID, phase and current trigger/revision, while the notification and projected block remain keyed by event identity. Reusable templates handle zero lead (“begins now”), known lead (localized numbers/time units), and completion. Use neutral formatting for titles that do not grammatically fit “your …”. No AI is called for routine wording. If no audio is requested, do not prepare it. Optional speech respects settings, focus, route and platform limits. Never infer achievement from any output, and never submit achievement for non-achievable events. Suppress expired or interrupted automatic work and do not let synchronized reconciliation replay it.
+
+## Execution flows
+
+1. On accepted or durable local event change, reconcile timers now and enqueue eligible resource preparation separately. Use current policy and validated content revisions.
+2. Resolve a trigger against current account, event, phase, schedule and lifecycle. Reject stale, cancelled, finished or duplicate work. Claim occurrence durably.
+3. Evaluate settings, notification permission, focus, route, offline files and eligibility. Deliver text/notification/speech/sequence as applicable. Evening content generation has its own freshness rules.
+4. Record actual outputs as occurred. Schedule completion phase from known end independent of opening success. Revalidate continuations and stale intents before effects.
+5. On recovery reconcile future eligible work and stop expired or ambiguous interrupted playback. Leave manual replay available when policy and content permit.
+
+```mermaid
+flowchart TD
+    Trigger[Event phase trigger] --> Current{Current and eligible?}
+    Current -->|No| Ignore[Ignore obsolete trigger]
+    Current -->|Yes| Claim[Claim phase]
+    Claim --> Choice{Speech eligible and ready?}
+    Choice -->|Yes| Audio[Attempt permitted audio and notification]
+    Choice -->|No| Text[Offer permitted text or manual replay]
+    Audio --> Record[Record actual outcome]
+    Text --> Record
+```
+
+Special-event content and any safe fallback depend on the associated feature. A failed claim ends a duplicate attempt before side effects.
+
+## Information and state requirements
+
+Event/phase/trigger identifiers and revision, effective content identity, prepared file readiness/integrity, delivery status and modality results (pending, delivered, partial, failed, skipped), optional session and sequence checkpoint, same logical notification identity. Actual user achievement remains an event field. Device-local execution state synchronizes aggregate outcomes as required.
+
+## Edge cases and recovery
+
+When exact-alarm access is unavailable, use only approved best-effort mechanisms and show relevant permission status without promising exact delivery. If notifications are blocked, keep applicable in-app text/controls and record the inaccessible modality. If the app is killed after claiming work and audible delivery is ambiguous, do not restart the same audible segment. Retain future eligible timers and safe pending continuations under approved policy. Change/cancel/delete removes old timers, withdrawn notifications and incompatible prepared audio. Timing-only edits reuse audio only when still valid for current text. V1 also has bounded online recovery and native offline speech fallback. Their V2 scope requires policy approval, and neither can enqueue late automatic audio. After reboot or permission restoration reconcile future work. An expired phase can advance local presentation without emitting an expired alert. Stale completion action checks event identity, account, and phase eligibility. Durationless completion requires approval before scheduling it.
 
 ## Acceptance scenarios
-Given exercise 06:30–06:45 with 5-minute lead, notify 06:25 then update at 06:45; given completion corrected, all views agree; given stale trigger, no alert; given no duration, do not invent end. Open decisions: first visibility/sort anchor and no-duration confirmation timing.
 
-## Verification
-Verify applicable UI states on Android, persistence and failure paths with focused tests. Report unverified cases.
+- **Given** 06:30–06:45 exercise with five-minute lead, **When** 06:25 and 06:45 occur, **Then** the same event identity changes from reminder to completion and only the latest notification remains.
+- **Given** Not completed was chosen, **When** the user chooses Completed on the same block, **Then** all surfaces use Completed and one heart appears. Restart restores state without animation.
+- **Given** a pending 15:00 alarm after a move to 17:00, **When** it fires, **Then** no notification, audio or delivery outcome changes for the current schedule.
+- **Given** a notification is eligible but audio readiness failed, **When** due, **Then** deliver permitted text and record actual output without inventing achievement.
+
+## Implementation boundaries and verification
+
+Use one execution orchestration path with phase-specific delivery decisions. Test idempotent claims, stale alarms, startup recovery, asset revisions and completion transitions. Verify physical Android permission, audio focus, Assistant/private route, offline playback, Stop, notification replacement and correction. The exact alert behavior at phase transition, eligibility windows and multi-device ownership are [open](README.md#open-product-decisions).

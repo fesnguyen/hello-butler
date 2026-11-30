@@ -108,7 +108,7 @@ Use respectful, neutral language when this information is unavailable.
 
 `PRODUCT_PRINCIPLES.md` defines shared product requirements.
 
-Each document under `features/` owns the requirements and expected behavior of its corresponding feature.
+Documents under `features/` define product requirements. Workflows own shared responsibilities. The [implementation roadmap](implementation/README.md) identifies the owner of detailed UI behavior, state and acceptance for each capability.
 
 Behavior examples illustrate requirements alongside their definitions.
 
@@ -116,8 +116,8 @@ Cross-feature requirements reference the responsible feature rather than duplica
 
 Open decisions are not approved requirements and must be resolved before implementing the affected behavior.
 
-Technical implementation details belong to subsequent development artifacts.
+Detailed implementation specs define observable behavior. Feature implementation plans choose classes, storage and APIs within the approved constraints.
 
-## 9. Unified interaction and freedom
+## 9. Conversation and achievement
 
-One conversation combines chronological messages and event projections. Hide sender/time decoration; selection reveals timestamp overlay without reflow. Direct event management belongs to Daily Events. One actual event ID and completion status serve every view. Duration is optional; do not impose unnecessary precision. Celebrate completion with a brief heart and acknowledge non-completion with a thumbs-up, without guilt or extra messages. Retain useful V1 behavior where consistent with V2. See implementation/README.md for delivery specifications.
+Keep one compact conversation and use Daily Events for direct event management. Acknowledge achievements without shaming the user for unfinished activities. See [Natural Interaction](implementation/03_NATURAL_INTERACTION.md), [Daily Event Management](implementation/05_DAILY_EVENT_MANAGEMENT.md), and [Event Execution](implementation/08_EVENT_EXECUTION.md) for detailed presentation and feedback rules.

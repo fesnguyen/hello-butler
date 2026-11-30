@@ -52,4 +52,4 @@ Define execution identity, eligibility windows, concurrency, interruption handli
 
 ## Achievement confirmation
 
-For achievable events with known end, schedule completion prompt independently of advance reminder. Update the same notification and event block, removing obsolete opening content. Use reusable text with prepared title/description. Both completion choices remain reversible; heart/thumbs-up only on user selection, not restore. Non-achievable events track delivery only. Do not invent end time or replay expired alerts. No-duration confirmation and first visibility remain open.
+For an eligible achievable event with known end, schedule completion independently of advance reminder delivery. Update the existing notification and conversation projection for the same event. See [Event Execution](../implementation/08_EVENT_EXECUTION.md) for delivery states, templates and confirmation interactions.

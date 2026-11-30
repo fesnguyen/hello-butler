@@ -171,4 +171,4 @@ Respect their decisions.
 
 Be a butler, not merely a tool.
 
-Achievable activities provide reversible completion confirmation and gentle recognition; non-achievable events deliver assistance. The conversation is not an event editor.
+Give the user a lightweight way to acknowledge and correct achievements. Keep direct event management in Daily Events and let Butler assist through the same conversation. See the [V2 roadmap](implementation/README.md).

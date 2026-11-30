@@ -61,4 +61,4 @@ Do not automatically deliver expired summaries or restart interrupted experience
 
 ## Unified delivery surface
 
-Evening Summary is non-achievable and appears as one event block. Use actual reversible achievement status, distinguish explicit non-completion from unknown; do not infer from notification delivery. See implementation/10_EVENING_SUMMARY.md.
+Evening Summary is a non-achievable event and uses actual achievement outcomes from other events as inputs. See [Evening Summary implementation](../implementation/10_EVENING_SUMMARY.md) for presentation and delivery.

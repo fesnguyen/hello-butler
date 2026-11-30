@@ -107,4 +107,4 @@ Evaluate changes against already-generated Daily Events. Apply necessary adjustm
 
 ## Interaction and settings integration
 
-Natural interaction learns context progressively, asks only essential missing information and uses known answers. Direct management in User Settings and widget quick notes use the same records without AI. Retain useful V1 account/profile and delivery settings as specified in implementation/02_USER_SETTINGS.md; context is not duplicated in profile notes.
+Natural interaction learns context progressively, asks only essential missing information and uses known answers. Direct management in User Settings and widget quick notes use the same records without AI. See [Personal Context](../implementation/04_PERSONAL_CONTEXT.md) for management and [User Settings](../implementation/02_USER_SETTINGS.md) for account/profile and delivery preferences. Notes and Preferences use the shared context model.

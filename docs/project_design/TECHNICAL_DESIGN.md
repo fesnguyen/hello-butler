@@ -56,7 +56,7 @@ The following are logical records, not a mandatory table-per-record schema. Use 
 |---|---|---|
 | User profile and settings | User ID, optional personal information, IANA time zone, delivery preferences | Backend; local synchronized copy |
 | Personal context | ID, user ID, content, category, optional validity dates, recurrence/commitment information, version, deletion marker | Backend accepted state; local pending edits |
-| Daily event | ID, user ID, local date, title, optional start/end/duration, scheduling precision, activity status, reminder requirements, source occurrence identity, explicit overrides, version | Backend accepted state; local pending edits |
+| Daily event | ID, user ID, local date, title, optional description/start/end/duration, scheduling precision, achievement classification and applicable outcome, event lifecycle, reminder requirements, source occurrence identity, explicit overrides, version | Backend accepted state; local pending edits |
 | Generated content | Intended event, text, generation purpose, relevant input revision, validity | Backend; local prepared copy |
 | Interaction | Request ID, input or faithful transcription, processing state, actual response, timestamps | Backend and durable client request state |
 | Execution occurrence | Event ID, execution purpose, schedule identity, actual outcome and timestamps | Executing device; synchronized result |
@@ -70,7 +70,7 @@ Upcoming Events are derived from eligible Personal Context, not independently ma
 
 Generated occurrences need stable identity across retries and rescheduling. Associate recurring occurrences with their source and intended occurrence date where applicable. Do not use list position or mutable title as identity. Preserve explicit overrides and cancellation markers. Expiring context must not erase historical events.
 
-Distinguish activity status (planned, confirmed completed, cancelled, unknown outcome; explicit non-completion where reported) from delivery outcome (pending, successful, failed, skipped, with partial delivery details). A reminder succeeding does not establish activity completion. Non-achievable events track delivery outcome only.
+Distinguish reversible achievement for achievable events (unknown, completed, not completed), event lifecycle (active, cancelled, deleted), and delivery outcome (pending, delivered, partial, failed, skipped). Non-achievable events have delivery outcomes without achievement. See [Daily Event Management](implementation/05_DAILY_EVENT_MANAGEMENT.md) for mutation invariants.
 
 ## 4. Butler Processing
 
@@ -197,10 +197,10 @@ Implement cohesive vertical slices in the order specified in implementation/READ
 
 ## 12. Decisions requiring finalization before affected implementation
 
-The following are not silently fixed by this document: exact nightly and retry timing, execution eligibility windows, reminder defaults, supported audio operations and formats, time zone change policy details, multi-device automatic delivery ownership, conflict-resolution UI, authentication mechanism, AI/TTS provider and retention limits. Resolve each in the relevant implementation specification before coding the affected behavior. The proposed architecture and technology choices are reviewable defaults, not evidence of an implemented system.
+Resolve affected policy items in the [roadmap](implementation/README.md#open-product-decisions) before coding, including scheduling windows, audio formats, multi-device ownership, provider identity and retention. The proposed architecture and technology choices are reviewable defaults.
 
 ## 13. Unified timeline and staged implementation
 
-Conversation is a projection of real messages and current Daily Events, not a duplicate event-message store. Event identity is stable across edits; schedule changes reorder and invalidate obsolete triggers, deletion removes projection and notification. Achievement status belongs to the event; unknown, completed and not completed are distinct, reversible user outcomes; cancellation and delivery outcomes are separate. Non-achievable events have delivery outcomes only. Duration is optional. One event notification identity updates at eligible phases; completion actions from either surface use the same mutation. Timestamp overlay does not reflow UI. Direct event editing belongs to Daily Events.
+Conversation, notifications and the widget share account-scoped data from owning features. Conversation projects accepted messages and Daily Events. Notification phases use the same event identity and shared achievement mutation. The widget reads the same conversation and player state and sends quick notes to Personal Context. See [Event Execution](implementation/08_EVENT_EXECUTION.md) and [Home Screen Widget](implementation/11_HOME_SCREEN_WIDGET.md) for surface-specific behavior.
 
-Implement identity/settings essentials, natural interaction and context first, then event management/task fulfillment, then planning/execution/briefings/widget. Use V1 as behavior reference, not architecture. See implementation/README.md and linked specifications. Open decisions there must be resolved before affected coding.
+Implement identity/settings essentials, natural interaction and context first, then event management/task fulfillment, then planning/execution/briefings/widget. Use V1 as behavior reference, not architecture. See the [implementation roadmap](implementation/README.md). Open decisions there must be resolved before affected coding.
