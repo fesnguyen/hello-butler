@@ -211,12 +211,38 @@ Changes to Daily Events modify the applicable day's plan unless the user intends
 
 Changes to personal context must be considered when maintaining affected daily plans.
 
-## Open Decisions
+## 8. Automatic Planning and Recovery
 
-- Daily plan generation time and planning horizon.
-- Default activity durations and planning detail.
-- Default reminder lead times.
-- Notification and spoken reminder behavior.
-- Activity completion tracking.
-- Missed activities and reminders.
-- Offline availability and recovery.
+Generate the upcoming day's plan automatically during the night using the user's local date and time. No manual Create Daily Plan button or confirmation is required. Prepare the plan before the applicable waking time where possible. The normal planning horizon is the next day, not all future occurrences.
+
+Prefer generating the plan and personalized Morning Brief together. Only deliver content consistent with accepted plan changes. A repeated trigger must not duplicate events or overwrite explicit adjustments.
+
+If preparation fails, retry while useful and recover the current day's remaining plan when processing becomes available. Do not deliver expired reminders or recreate cancelled events. If tomorrow's plan already exists, subsequent changes must maintain affected occurrences rather than regenerate the entire plan.
+
+Preserve fixed commitments when conflicts cannot be resolved; expose the conflict and request a decision when necessary. Do not silently discard either known commitment.
+
+## 9. Activity and Execution Outcomes
+
+Distinguish the user's real-world activity from Butler's execution responsibility.
+
+- Activity: planned, confirmed completed, cancelled, or outcome unknown after its scheduled opportunity. Explicit user reports may establish completion or non-completion.
+- Execution: pending, successful, failed or skipped. An obsolete trigger does not change the current occurrence's outcome.
+
+A successful reminder does not establish activity completion. Special events whose purpose is Butler delivery may be completed by successful delivery. Ordinary activities without delivery requirements do not need a separate execution record merely to track the passage of time.
+
+## 10. Reminder and Offline Behavior
+
+Reminders deliver a notification; spoken delivery is optional according to applicable settings. Prepare spoken resources in advance where required. If speech is unavailable, deliver a timely notification when possible. Do not replay expired automatic reminders.
+
+Existing Daily Events remain viewable and directly editable offline. Synchronize changes according to Personal Context data consistency requirements. AI planning requires connectivity to the processing service.
+
+### Behavior examples
+
+- Repeated nightly trigger: no duplicates and no restoration of cancelled occurrences.
+- Reminder delivered: activity completion remains unknown unless confirmed.
+- Device resumes after a missed reminder: do not deliver the expired reminder.
+- Tomorrow's wake-up time changes after planning: update the affected event and preparation.
+
+## Technical Design Decisions
+
+- Exact nightly trigger and retry timing, activity duration defaults, reminder lead-time defaults, and execution eligibility windows must be specified during Technical Design before implementing affected behavior.

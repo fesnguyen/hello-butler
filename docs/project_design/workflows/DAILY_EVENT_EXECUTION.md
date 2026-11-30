@@ -1,291 +1,51 @@
 # Daily Event Execution Workflow
 
-## 1. Purpose
+## Purpose
 
-Execute the applicable responsibilities associated with Daily Events at their scheduled times.
+Prepare and carry out scheduled Butler responsibilities through a common execution flow. Event requirements determine behavior; event types do not require separate execution engines.
 
-Provide timely assistance while preventing obsolete, duplicate or inappropriate event execution.
+Related requirements: ../features/DAILY_PLANNING.md, ../features/MORNING_BRIEF.md, ../features/EVENING_SUMMARY.md.
 
-Daily Event Execution is responsible for carrying out scheduled behavior rather than independently deciding the user's daily plan.
+## 1. Preparation
 
-## 2. Triggers
+When accepted event information changes:
 
-Event execution may be initiated by:
+1. Determine required execution occurrences (event time, reminder time, or neither), delivery preferences and resource needs.
+2. Maintain future execution schedules independently of resource readiness. Invalidate obsolete triggers when rescheduled or cancelled.
+3. Prepare required resources in advance where offline delivery is required. Reuse valid resources; request Butler Processing only when content generation or refresh is necessary.
+4. Make prepared resources available locally where required. Do not claim readiness before resources are available.
 
-- A Daily Event reaching its scheduled execution time.
-- A Daily Event reaching an applicable reminder time.
-- An explicit user request to execute or replay supported content.
+## 2. Scheduled execution
 
-Automatic execution and explicit user-requested playback must remain distinguishable.
+1. Retrieve latest available accepted event information using its identity and intended execution occurrence.
+2. Validate eligibility: event exists, is not cancelled, trigger matches current schedule, occurrence has not already executed, and delivery remains timely. Obsolete triggers stop without changing current occurrence outcome.
+3. Determine required behavior from event requirements and applicable preferences. An ordinary activity may require no delivery; reminders may require notification and optional speech; special events have configured behavior.
+4. Evaluate device conditions and resource availability. Use valid prepared content or invoke Butler Processing for fresh Evening Summary. Apply feature-specific fallbacks when necessary.
+5. Perform required actions. Morning Brief executes the administrator-configurable ordered sequence, including supported speech, music, guidance, waiting periods and personalized briefing. Do not hardcode the illustrative sequence.
+6. Record actual outcome (successful, failed, skipped or partial details). Do not equate reminder delivery with real-world activity completion. Special delivery events may complete through successful delivery.
 
-## 3. Required Information
+## 3. Recovery and explicit replay
 
-Depending on the event, execution requires:
+On recovery, reconcile future schedules and eligible pending occurrences. Do not automatically replay expired reminders, summaries or morning experiences. Do not restart interrupted experiences automatically. Avoid duplicate automatic execution.
 
-- Daily Event identity.
-- Latest accepted event information.
-- Scheduled execution time.
-- Current local date and time.
-- Applicable reminder requirements.
-- Applicable delivery requirements.
-- Prepared content or audio, when required.
-- Relevant execution history.
-- Current device capabilities and circumstances.
+Viewing Morning Brief text does not start playback. Explicit replay of supported available content is separate from the original automatic occurrence and must not reset its outcome.
 
-## 4. Event Preparation
+## 4. Scenarios
 
-### 4.1. Evaluate execution requirements
+| Given / When | Then |
+|---|---|
+| Notification-only reminder becomes due | Notify without generating audio |
+| Prepared spoken reminder becomes due offline | Use available valid audio and applicable notification |
+| Morning Brief becomes due offline | Execute valid locally prepared sequence |
+| Personalized morning content unavailable | Provide available wake-up assistance and truthful fallback; record partial outcome |
+| Evening Summary becomes due online | Generate fresh content and deliver it |
+| Evening Summary cannot generate offline | Provide timely generic notification if possible; record unavailable personalized delivery |
+| Event moves from 3 PM to 5 PM | Reject old trigger and maintain new schedule |
+| Cancelled or duplicate trigger arrives | Do not repeat delivery |
+| Device recovers after expiration | Skip missed automatic delivery |
+| Reminder succeeds | Do not infer activity completion |
+| User views or explicitly replays briefing | Viewing does not play; replay does not repeat automatic execution |
 
-When a Daily Event is created or modified, determine what is required for its future execution.
+## 5. Technical Design boundaries
 
-Possible requirements include:
-
-- A scheduled reminder.
-- A notification.
-- Spoken content.
-- Prepared audio.
-- Other supported event-specific behavior.
-
-Not every Daily Event requires audio or intelligent content generation.
-
-### 4.2. Prepare required resources
-
-Prepare resources before execution when the event requires them.
-
-Where offline delivery is required, make the necessary resources available locally.
-
-Avoid unnecessary preparation for events that do not require those resources.
-
-### 4.3. Maintain the execution schedule
-
-Ensure the execution schedule reflects the latest accepted Daily Event information.
-
-When an event is rescheduled or cancelled, its previous execution schedule must no longer remain authoritative.
-
-Resource preparation and execution scheduling should not unnecessarily block each other.
-
-## 5. Scheduled Event Execution
-
-### 5.1. Retrieve the applicable event
-
-When an execution trigger occurs, identify the corresponding Daily Event and retrieve its latest available information.
-
-Do not rely exclusively on information captured when the original execution was scheduled.
-
-### 5.2. Validate execution eligibility
-
-Determine whether the event remains eligible for execution.
-
-Consider whether:
-
-- The event still exists.
-- The event has been cancelled.
-- Its scheduled time has changed.
-- The trigger represents an obsolete occurrence.
-- The applicable execution has already occurred.
-- The event is no longer timely.
-
-Stop execution when the trigger is no longer applicable.
-
-### 5.3. Determine required behavior
-
-Identify the responsibilities associated with the event.
-
-Depending on its requirements, execution may involve:
-
-- Displaying a notification.
-- Playing prepared audio.
-- Delivering personalized content.
-- Performing another explicitly supported action.
-- Taking no additional action.
-
-The event's requirements determine its execution behavior.
-
-Avoid introducing independent execution workflows solely because different events require different combinations of behavior.
-
-### 5.4. Evaluate delivery conditions
-
-Consider applicable user preferences and current device capabilities.
-
-Determine whether the required behavior can be performed.
-
-Where the preferred delivery mechanism is unavailable, use an approved fallback when applicable.
-
-Do not invent successful delivery outcomes.
-
-### 5.5. Execute required behavior
-
-Perform the applicable actions.
-
-Examples include:
-
-- Delivering a reminder notification.
-- Playing Morning Brief.
-- Delivering Evening Summary.
-- Providing a spoken reminder.
-
-An ordinary scheduled activity may require no spoken content.
-
-### 5.6. Record the execution outcome
-
-Record the actual outcome of the execution.
-
-Distinguish between:
-
-- Successful execution.
-- Unsuccessful execution.
-- Execution intentionally skipped.
-- Execution prevented because the trigger was obsolete.
-
-Successful delivery of a reminder does not necessarily mean the corresponding real-world activity was completed.
-
-## 6. Event Changes
-
-### 6.1. Event rescheduling
-
-When a Daily Event is rescheduled:
-
-- Preserve its identity where appropriate.
-- Update its execution schedule.
-- Invalidate obsolete triggers.
-- Reevaluate prepared resources when necessary.
-
-### 6.2. Event cancellation
-
-When a Daily Event is cancelled:
-
-- Prevent future automatic execution.
-- Invalidate associated execution triggers.
-- Preserve cancellation information according to Daily Planning requirements.
-
-### 6.3. Event content changes
-
-When event information changes:
-
-- Determine whether prepared resources remain valid.
-- Replace obsolete resources when necessary.
-- Avoid unnecessary regeneration.
-
-## 7. Offline and Interrupted Execution
-
-Events requiring offline execution should have their necessary resources prepared before their scheduled execution time.
-
-When required resources are unavailable, apply the approved fallback behavior.
-
-When the application or device resumes after an interruption:
-
-- Reevaluate applicable pending events.
-- Restore necessary future execution schedules.
-- Prevent duplicate execution.
-- Do not automatically deliver obsolete reminders merely because their original execution was missed.
-
-The exact missed-event policy must be defined according to the event's business requirements.
-
-## 8. Behavior Scenarios
-
-### Scenario 1 — Notification-only reminder
-
-Given a Daily Event requires a notification but no spoken content,
-
-When its reminder time arrives,
-
-Then execution displays the notification without generating unnecessary audio.
-
-### Scenario 2 — Prepared spoken reminder
-
-Given a Daily Event requires spoken delivery,
-
-And its audio has been prepared,
-
-When its execution time arrives,
-
-Then execution uses the prepared audio.
-
-### Scenario 3 — Offline Morning Brief
-
-Given Morning Brief has been prepared locally,
-
-When its scheduled time arrives without network connectivity,
-
-Then execution delivers the available prepared content.
-
-### Scenario 4 — Rescheduled event
-
-Given an event was originally scheduled for 3 PM,
-
-And the user reschedules it to 5 PM,
-
-When the obsolete 3 PM trigger occurs,
-
-Then execution rejects that trigger.
-
-The event remains eligible for execution at its updated time.
-
-### Scenario 5 — Cancelled event
-
-Given a Daily Event has been cancelled,
-
-When an existing execution trigger occurs,
-
-Then execution performs no obsolete delivery.
-
-### Scenario 6 — Duplicate trigger
-
-Given an automatic execution has already succeeded,
-
-When another trigger occurs for the same execution occurrence,
-
-Then the automatic behavior is not repeated.
-
-### Scenario 7 — Missed event
-
-Given the device was unavailable at the scheduled execution time,
-
-When the application becomes available again,
-
-Then execution evaluates the event's current eligibility rather than automatically delivering the expired reminder.
-
-### Scenario 8 — Reminder delivery and activity completion
-
-Given the user has a scheduled exercise activity,
-
-When its reminder is successfully delivered,
-
-Then the reminder execution is recorded as successful.
-
-The actual exercise activity is not automatically considered completed solely because the reminder was delivered.
-
-### Scenario 9 — Explicit replay
-
-Given Morning Brief has already been delivered,
-
-When the user explicitly requests to listen to it again,
-
-Then supported replay behavior may deliver the content without repeating the original automatic execution.
-
-## 9. Expected Outcomes
-
-- Applicable Daily Events are executed at appropriate times.
-- Execution reflects the latest accepted event information.
-- Obsolete and duplicate automatic executions are prevented.
-- Prepared resources are used when appropriate.
-- Delivery and activity outcomes remain distinguishable.
-- Execution remains reliable under supported offline conditions.
-
-## 10. Design Considerations
-
-Daily Event Execution represents a shared business responsibility across scheduled activities, reminders, Morning Brief and Evening Summary.
-
-The workflow should remain independent of unnecessary feature-specific execution boundaries.
-
-The following require further design review:
-
-- Event execution and activity status models.
-- Execution eligibility and expiration rules.
-- Offline requirements for each event type.
-- Resource preparation and invalidation.
-- Delivery preferences and fallback behavior.
-- Concurrent execution and interruption handling.
-- Synchronization between devices and authoritative event information.
-
-Platform-specific scheduling, background processing, audio playback and notification mechanisms are deferred to Technical Design.
+Define execution identity, eligibility windows, concurrency, interruption handling, scheduling, local resource preparation, audio and notification capabilities, sequence configuration and outcome persistence. Reuse suitable existing implementations; no platform-specific architecture is prescribed.

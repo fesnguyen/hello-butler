@@ -85,7 +85,22 @@ Butler can independently maintain context according to its meaning, relevance an
 
 Changes must be reflected in subsequent assistance.
 
-## Open Decisions
+## 6. Data Ownership and Synchronization
 
-- Criteria for determining whether conversational information should be remembered.
-- Handling uncertain context relevance when expiration cannot be established reliably.
+Personal Context is authoritative for preferences, routines, future commitments and temporary circumstances. Upcoming Events are a derived view, not separate records.
+
+Existing manageable records have stable identifiers. Direct user edits are valid without AI processing. Support local viewing and editing while offline, with pending changes synchronized when connectivity returns.
+
+Preserve the latest accepted change to the affected record; stale AI decisions or synchronization results must not overwrite newer user changes. Deletions must not be undone by stale data. Unrelated edits remain intact. When ordering or intent cannot be established reliably, preserve the explicit user decision and surface unresolved conflicts rather than silently losing data.
+
+Evaluate changes against already-generated Daily Events. Apply necessary adjustments within the intended scope while preserving unrelated events, cancellations and explicit occurrence-specific overrides. Expired context cleanup must not erase historical events.
+
+### Behavior examples
+
+- Change tomorrow's gym commitment after tomorrow's plan exists: update the commitment and affected occurrence, unless an explicit occurrence-specific override remains applicable.
+- Edit a preference offline: retain the local edit and synchronize later without reverting it to stale server data.
+- Remove expired context: preserve historical Daily Events.
+
+## Technical Design Decisions
+
+- Memory relevance and uncertain expiration criteria: preserve uncertain information rather than deleting it without evidence; refine criteria during Technical Design.

@@ -37,10 +37,24 @@ The evening experience is spoken in a calm, considerate and professional manner.
 
 “Good evening, Sir. It is approaching your usual bedtime. I hope your day went well. I recommend getting some rest so you can begin tomorrow feeling refreshed.”
 
-## Open Decisions
+## 5. Upcoming Day and Planning
 
-- Exact timing relative to bedtime.
-- How activity completion information is obtained.
-- Whether to mention unfinished activities.
-- Handling interrupted or missed evening summaries.
-- Offline availability and recovery.
+Preview tomorrow's known commitments and relevant preparation using applicable context. A complete tomorrow plan is not required. Mention meaningful unfinished activities only when supported by known outcomes; do not automatically reschedule them.
+
+Butler may ask for additional information when it materially improves tomorrow's planning. The user's response is a normal interaction. Nightly planning proceeds independently of whether the user responds.
+
+## 6. Generation and Delivery
+
+Generate fresh summary content at the applicable evening execution time using current information. Fresh generation requires connectivity. If unavailable, do not fabricate a summary; provide a timely generic notification when possible and record the unavailable personalized delivery.
+
+Do not automatically deliver expired summaries or restart interrupted experiences. Explicit user requests for available content are separate from scheduled execution.
+
+### Behavior examples
+
+- Reminder delivered but activity outcome unknown: do not claim the activity was completed.
+- User changes tomorrow's wake-up time after the summary: nightly planning uses the updated context.
+- User does not respond: nightly planning proceeds automatically.
+
+## Technical Design Decisions
+
+- Exact timing relative to bedtime and execution eligibility window must be specified during Technical Design.

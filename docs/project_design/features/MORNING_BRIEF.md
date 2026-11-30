@@ -57,11 +57,22 @@ Users can open the Morning Brief event to review their personalized daily briefi
 
 Reviewing the event must not automatically restart the morning experience.
 
-## Open Decisions
+## 5. Preparation and Offline Delivery
 
-- Supported sequence operations and configuration boundaries.
-- Music sources and selection.
-- When personalized briefing content is prepared or refreshed.
-- Handling interrupted or missed morning experiences.
-- Whether users can manually replay individual parts of the experience.
-- Offline availability and recovery.
+Prefer preparing personalized briefing content with nightly planning. Prepare required audio and configured sequence resources locally before waking time so the morning experience can execute offline.
+
+Refresh content when material changes make it inaccurate; rescheduling alone does not require regeneration if content remains valid. Never present a rejected plan as accepted.
+
+If personalized content is unavailable or stale, deliver available valid wake-up sequence steps and a truthful notification where possible; omit inaccurate personalized content. Record partial delivery accurately.
+
+Do not automatically restart an expired or interrupted morning experience. Explicit replay of available personalized briefing content is supported separately from automatic execution. Reviewing text does not initiate playback.
+
+### Behavior examples
+
+- Network unavailable at waking time: execute the locally prepared morning experience.
+- Wake-up time changes: invalidate the old trigger and preserve valid resources.
+- Personalized audio missing: provide available wake-up assistance without claiming the full briefing was delivered.
+
+## Technical Design Decisions
+
+- Supported sequence operations, music sources, resource formats and precise interruption/expiration windows must be specified during Technical Design.

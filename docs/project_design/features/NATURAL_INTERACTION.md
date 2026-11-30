@@ -79,8 +79,21 @@ Communicate significant decisions clearly and never claim that an unsuccessful a
 
 Communication follows the shared language and personality requirements in `../PRODUCT_PRINCIPLES.md`.
 
-## Open Decisions
+## 6. Processing and Recovery
 
-- Handling interrupted or superseded interactions.
-- Handling concurrent requests.
-- Offline interaction behavior and recovery.
+Validate input before expensive processing. Invalid submissions must not supersede valid interactions; consolidate consecutive invalid feedback.
+
+A newer valid interaction supersedes unfinished natural interaction processing. Stop outstanding work and prevent uncommitted decisions from being applied; preserve committed changes. This does not cancel unrelated scheduled Butler responsibilities.
+
+Allow at most one unresolved offline interaction. Preserve it, indicate pending status, disable further submissions and resume when connectivity returns. Restore submission availability after success or failure.
+
+Complete independent intentions where possible; clarify only unresolved intentions. Dependent changes require successful prerequisites. Report actual outcomes, including partial success. Preserve the original text or faithful voice transcription and the actual delivered response in conversation history.
+
+Use one AI invocation per interaction processing attempt, including voice transcription. Do not invoke AI again solely to generate failure feedback.
+
+### Behavior examples
+
+- Empty voice input does not cancel a valid request already processing.
+- Cancel today's gym session and arrange an unspecified meeting: cancel the gym session and ask for the meeting time.
+- A newer valid request arrives during processing: stop the previous unfinished work without undoing committed changes.
+- Offline submission: retain one pending interaction and prevent further submissions until it resolves.
