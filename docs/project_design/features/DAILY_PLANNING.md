@@ -228,7 +228,7 @@ Distinguish the user's real-world activity from Butler's execution responsibilit
 - Activity: planned, confirmed completed, cancelled, or outcome unknown after its scheduled opportunity. Explicit user reports may establish completion or non-completion.
 - Execution: pending, successful, failed or skipped. An obsolete trigger does not change the current occurrence's outcome.
 
-A successful reminder does not establish activity completion. Special events whose purpose is Butler delivery may be completed by successful delivery. Ordinary activities without delivery requirements do not need a separate execution record merely to track the passage of time.
+A successful reminder does not establish activity completion. Non-achievable special events track delivery outcome only, not user achievement. Ordinary activities without delivery requirements do not need a separate execution record merely to track the passage of time.
 
 ## 10. Reminder and Offline Behavior
 
@@ -246,3 +246,7 @@ Existing Daily Events remain viewable and directly editable offline. Synchronize
 ## Technical Design Decisions
 
 - Exact nightly trigger and retry timing, activity duration defaults, reminder lead-time defaults, and execution eligibility windows must be specified during Technical Design before implementing affected behavior.
+
+## Achievement and timeline rules
+
+Classify events as achievable (exercise, work sessions, learning) or non-achievable (Morning Brief, Evening Summary). Duration is optional; split work into morning/afternoon where appropriate. Achievable status is unknown, completed or not completed, freely correctable; cancellation is separate. Preserve status on edits including rescheduling. Event blocks reference actual event IDs, reorder with schedule changes, disappear on deletion. One notification per event updates from advance reminder to completion prompt at known end; both buttons remain available. Use reusable templates and Butler-prepared title/description. No invented end for durationless events. See implementation/05_DAILY_EVENT_MANAGEMENT.md and 08_EVENT_EXECUTION.md.

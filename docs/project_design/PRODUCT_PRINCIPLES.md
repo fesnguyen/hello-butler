@@ -117,3 +117,7 @@ Cross-feature requirements reference the responsible feature rather than duplica
 Open decisions are not approved requirements and must be resolved before implementing the affected behavior.
 
 Technical implementation details belong to subsequent development artifacts.
+
+## 9. Unified interaction and freedom
+
+One conversation combines chronological messages and event projections. Hide sender/time decoration; selection reveals timestamp overlay without reflow. Direct event management belongs to Daily Events. One actual event ID and completion status serve every view. Duration is optional; do not impose unnecessary precision. Celebrate completion with a brief heart and acknowledge non-completion with a thumbs-up, without guilt or extra messages. Retain useful V1 behavior where consistent with V2. See implementation/README.md for delivery specifications.

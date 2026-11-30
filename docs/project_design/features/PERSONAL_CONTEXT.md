@@ -104,3 +104,7 @@ Evaluate changes against already-generated Daily Events. Apply necessary adjustm
 ## Technical Design Decisions
 
 - Memory relevance and uncertain expiration criteria: preserve uncertain information rather than deleting it without evidence; refine criteria during Technical Design.
+
+## Interaction and settings integration
+
+Natural interaction learns context progressively, asks only essential missing information and uses known answers. Direct management in User Settings and widget quick notes use the same records without AI. Retain useful V1 account/profile and delivery settings as specified in implementation/02_USER_SETTINGS.md; context is not duplicated in profile notes.

@@ -70,7 +70,7 @@ Upcoming Events are derived from eligible Personal Context, not independently ma
 
 Generated occurrences need stable identity across retries and rescheduling. Associate recurring occurrences with their source and intended occurrence date where applicable. Do not use list position or mutable title as identity. Preserve explicit overrides and cancellation markers. Expiring context must not erase historical events.
 
-Distinguish activity status (planned, confirmed completed, cancelled, unknown outcome; explicit non-completion where reported) from delivery outcome (pending, successful, failed, skipped, with partial delivery details). A reminder succeeding does not establish activity completion. Special events may complete when their required delivery succeeds.
+Distinguish activity status (planned, confirmed completed, cancelled, unknown outcome; explicit non-completion where reported) from delivery outcome (pending, successful, failed, skipped, with partial delivery details). A reminder succeeding does not establish activity completion. Non-achievable events track delivery outcome only.
 
 ## 4. Butler Processing
 
@@ -97,7 +97,7 @@ Independent valid intentions may succeed separately; dependent operations must n
 
 Validate input before superseding previous work. Empty input must not cancel a valid interaction. A newer valid interaction cancels unfinished natural interaction processing, but not unrelated scheduled responsibilities or already committed changes. Check cancellation at the mutation boundary, not only during AI processing.
 
-Persist request identity and state sufficiently to recover from connection loss. Repeated submissions of the same request must not repeat committed mutations. Allow at most one unresolved offline interaction; disable further submission until it resolves. Store actual delivered response and faithful user text in history. Ordinary conversational responses are text.
+Persist request identity and state sufficiently to recover from connection loss. Repeated submissions of the same request must not repeat committed mutations. Allow at most one unresolved offline interaction; disable further submission until it resolves. Store actual delivered response and faithful user text in history. Conversational responses always include text; optional speech follows settings.
 
 ## 5. Data Management
 
@@ -193,8 +193,14 @@ Use focused unit tests for business invariants, integration tests for persistenc
 
 ## 11. Implementation strategy
 
-Implement a fresh foundation, then deliver cohesive vertical slices: data ownership and synchronization; natural interaction; nightly preparation and personalized content; local execution; complete user experience. Each initiative defines its scope, contracts, behavior scenarios and verification. The agent may choose file organization, class boundaries, libraries and internal algorithms, provided the design and acceptance criteria are satisfied. Avoid speculative abstractions and duplicate sources of truth.
+Implement cohesive vertical slices in the order specified in implementation/README.md. Each initiative defines its scope, contracts, behavior scenarios and verification. The agent may choose file organization, class boundaries, libraries and internal algorithms, provided the design and acceptance criteria are satisfied. Avoid speculative abstractions and duplicate sources of truth.
 
 ## 12. Decisions requiring finalization before affected implementation
 
 The following are not silently fixed by this document: exact nightly and retry timing, execution eligibility windows, reminder defaults, supported audio operations and formats, time zone change policy details, multi-device automatic delivery ownership, conflict-resolution UI, authentication mechanism, AI/TTS provider and retention limits. Resolve each in the relevant implementation specification before coding the affected behavior. The proposed architecture and technology choices are reviewable defaults, not evidence of an implemented system.
+
+## 13. Unified timeline and staged implementation
+
+Conversation is a projection of real messages and current Daily Events, not a duplicate event-message store. Event identity is stable across edits; schedule changes reorder and invalidate obsolete triggers, deletion removes projection and notification. Achievement status belongs to the event; unknown, completed and not completed are distinct, reversible user outcomes; cancellation and delivery outcomes are separate. Non-achievable events have delivery outcomes only. Duration is optional. One event notification identity updates at eligible phases; completion actions from either surface use the same mutation. Timestamp overlay does not reflow UI. Direct event editing belongs to Daily Events.
+
+Implement identity/settings essentials, natural interaction and context first, then event management/task fulfillment, then planning/execution/briefings/widget. Use V1 as behavior reference, not architecture. See implementation/README.md and linked specifications. Open decisions there must be resolved before affected coding.

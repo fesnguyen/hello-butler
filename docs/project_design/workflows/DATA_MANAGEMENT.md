@@ -48,3 +48,7 @@ Synchronization does not itself repeat AI processing or scheduled delivery. Reev
 ## 5. Technical Design boundaries
 
 Define storage, identifiers, change ordering, synchronization protocol, conflict detection, transaction boundaries and resource invalidation. Do not introduce a separate service or database merely because this workflow is documented.
+
+## Unified timeline ownership
+
+Conversation messages retain their own timestamps; event blocks are derived from actual Daily Events by stable ID, not stored copies. Merge chronologically using current schedule; exact visibility and sort anchor remain open. Add/edit/delete reconcile projection and notification. Preserve achievement on edits; correction from any surface updates the same event. Direct event editing occurs only in Daily Events.

@@ -56,3 +56,7 @@ Morning Brief refresh uses the accepted plan and relevant circumstances. Evening
 ## 7. Technical Design boundaries
 
 Define purpose-specific contracts, context selection, AI model, scheduling and retry mechanisms, cancellation boundaries and fallback formatting. Do not infer that shared business processing requires a generic framework or identical prompts.
+
+## Interaction extension
+
+Talk and Text share one processing flow. Learn context first; extend with event fulfillment in the next milestone. Prepare event title and description during creation; deterministic notification and completion templates require no AI. Optional speech follows settings; persist actual text.
