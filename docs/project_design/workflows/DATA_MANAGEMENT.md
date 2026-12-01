@@ -13,7 +13,7 @@ Related requirements: ../features/PERSONAL_CONTEXT.md, ../features/DAILY_PLANNIN
 | Preferences, routines, future commitments, temporary circumstances | Personal Context |
 | Generated daily occurrences and explicit occurrence adjustments | Daily Events |
 | Upcoming Events | Derived from Personal Context using local date |
-| Reminder settings | Associated Daily Event |
+| Reminder settings and reversible achievement | Associated Daily Event |
 | Personalized content | Accepted generation result associated with its intended event |
 | Actual delivery outcome | Daily Event Execution |
 
@@ -48,3 +48,7 @@ Synchronization does not itself repeat AI processing or scheduled delivery. Reev
 ## 5. Technical Design boundaries
 
 Define storage, identifiers, change ordering, synchronization protocol, conflict detection, transaction boundaries and resource invalidation. Do not introduce a separate service or database merely because this workflow is documented.
+
+## Unified timeline ownership
+
+Conversation messages retain their own timestamps. Event blocks are derived from Daily Events by stable ID. The [implementation roadmap](../implementation/README.md#delivery-order-and-dependencies) stages context persistence and retrieval before natural-interaction learning. Changes and corrections update the source event and all affected surfaces. See [Natural Interaction](../implementation/04_NATURAL_INTERACTION.md) for display and the [roadmap](../implementation/README.md#open-product-decisions) for visibility and ordering policy.

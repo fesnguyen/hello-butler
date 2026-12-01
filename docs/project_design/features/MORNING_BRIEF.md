@@ -76,3 +76,7 @@ Do not automatically restart an expired or interrupted morning experience. Expli
 ## Technical Design Decisions
 
 - Supported sequence operations, music sources, resource formats and precise interruption/expiration windows must be specified during Technical Design.
+
+## Unified delivery surface
+
+Morning Brief is non-achievable: one event block in the conversation, no achievement buttons. Full content is available from Daily Event details; explicit replay is distinct from automatic sequence. See [Morning Brief implementation](../implementation/09_MORNING_BRIEF.md) for review, playback and administrator configuration.

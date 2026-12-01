@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hello Butler V2</string>
+    <string name="check_backend">Check backend</string>
+    <string name="retry_backend">Retry</string>
+    <string name="backend_unchecked">Backend connection has not been checked.</string>
+    <string name="backend_checking">Checking backend connection…</string>
+    <string name="backend_connected">Connected to the backend.</string>
+    <string name="backend_unreachable">Could not reach the backend. Check that it is running and retry.</string>
+    <string name="backend_invalid_response">The backend returned an unexpected health response.</string>
+    <string name="backend_http_error">The backend returned HTTP %1$d.</string>
+    <string name="backend_invalid_url">The configured backend URL is invalid.</string>
+</resources>

@@ -22,7 +22,7 @@ When accepted event information changes:
 3. Determine required behavior from event requirements and applicable preferences. An ordinary activity may require no delivery; reminders may require notification and optional speech; special events have configured behavior.
 4. Evaluate device conditions and resource availability. Use valid prepared content or invoke Butler Processing for fresh Evening Summary. Apply feature-specific fallbacks when necessary.
 5. Perform required actions. Morning Brief executes the administrator-configurable ordered sequence, including supported speech, music, guidance, waiting periods and personalized briefing. Do not hardcode the illustrative sequence.
-6. Record actual outcome (successful, failed, skipped or partial details). Do not equate reminder delivery with real-world activity completion. Special delivery events may complete through successful delivery.
+6. Record actual outcome (successful, failed, skipped or partial details). Do not equate reminder delivery with real-world activity completion. Non-achievable delivery events track delivery outcome only.
 
 ## 3. Recovery and explicit replay
 
@@ -48,4 +48,8 @@ Viewing Morning Brief text does not start playback. Explicit replay of supported
 
 ## 5. Technical Design boundaries
 
-Define execution identity, eligibility windows, concurrency, interruption handling, scheduling, local resource preparation, audio and notification capabilities, sequence configuration and outcome persistence. Reuse suitable existing implementations; no platform-specific architecture is prescribed.
+Define execution identity, eligibility windows, concurrency, interruption handling, scheduling, local resource preparation, audio and notification capabilities, sequence configuration and outcome persistence. Use suitable existing behavior as reference; V2 implementation is fresh.
+
+## Achievement confirmation
+
+For an eligible achievable event with known end, schedule completion independently of advance reminder delivery. Update the existing notification and conversation projection for the same event. See [Event Execution](../implementation/08_EVENT_EXECUTION.md) for delivery states, templates and confirmation interactions.

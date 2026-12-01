@@ -12,7 +12,7 @@ Orders and conversations are not separate interaction modes.
 
 Butler can answer ordinary questions without requiring a change to personal context or Daily Events.
 
-Ordinary interactions use text responses. Spoken conversational responses are outside the initial scope.
+Responses always have text; optional speech follows delivery settings.
 
 ## 2. Understanding Intentions
 
@@ -97,3 +97,7 @@ Use one AI invocation per interaction processing attempt, including voice transc
 - Cancel today's gym session and arrange an unspecified meeting: cancel the gym session and ask for the meeting time.
 - A newer valid request arrives during processing: stop the previous unfinished work without undoing committed changes.
 - Offline submission: retain one pending interaction and prevent further submissions until it resolves.
+
+## Unified conversation UI
+
+Talk and Text share one compact timeline containing messages and projections of real Daily Events. Event blocks support quick achievement confirmation or appropriate read/listen actions, depending on the event. Use [Natural Interaction](../implementation/04_NATURAL_INTERACTION.md) for presentation, [Shared UI Design](../implementation/UI_DESIGN.md) for navigation, and [Event Execution](../implementation/08_EVENT_EXECUTION.md) for phase behavior. Direct edits belong to Daily Events.

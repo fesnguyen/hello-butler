@@ -213,7 +213,7 @@ Changes to personal context must be considered when maintaining affected daily p
 
 ## 8. Automatic Planning and Recovery
 
-Generate the upcoming day's plan automatically during the night using the user's local date and time. No manual Create Daily Plan button or confirmation is required. Prepare the plan before the applicable waking time where possible. The normal planning horizon is the next day, not all future occurrences.
+Generate the upcoming day's plan automatically during the night using the user's local date and time. Planning runs automatically. The app provides neither a create/recreate plan control nor a required confirmation. Prepare the plan before the applicable waking time where possible. The normal planning horizon is the next day, not all future occurrences.
 
 Prefer generating the plan and personalized Morning Brief together. Only deliver content consistent with accepted plan changes. A repeated trigger must not duplicate events or overwrite explicit adjustments.
 
@@ -225,10 +225,10 @@ Preserve fixed commitments when conflicts cannot be resolved; expose the conflic
 
 Distinguish the user's real-world activity from Butler's execution responsibility.
 
-- Activity: planned, confirmed completed, cancelled, or outcome unknown after its scheduled opportunity. Explicit user reports may establish completion or non-completion.
+- Achievable activity status: unknown, completed or not completed. The event lifecycle separately tracks cancellation and deletion. A recorded achievement is correctable.
 - Execution: pending, successful, failed or skipped. An obsolete trigger does not change the current occurrence's outcome.
 
-A successful reminder does not establish activity completion. Special events whose purpose is Butler delivery may be completed by successful delivery. Ordinary activities without delivery requirements do not need a separate execution record merely to track the passage of time.
+A successful reminder does not establish activity completion. Non-achievable special events track delivery outcome only, not user achievement. Ordinary activities without delivery requirements do not need a separate execution record merely to track the passage of time.
 
 ## 10. Reminder and Offline Behavior
 
@@ -246,3 +246,7 @@ Existing Daily Events remain viewable and directly editable offline. Synchronize
 ## Technical Design Decisions
 
 - Exact nightly trigger and retry timing, activity duration defaults, reminder lead-time defaults, and execution eligibility windows must be specified during Technical Design before implementing affected behavior.
+
+## Achievement and timeline rules
+
+Duration is optional. Split work into independently achievable sessions when the user’s routine calls for it. Daily Events owns the schedule and achievement. See [Daily Event Management](../implementation/05_DAILY_EVENT_MANAGEMENT.md) for direct edits and Upcoming, [Automatic Daily Planning](../implementation/07_AUTOMATIC_DAILY_PLANNING.md) for preparation and recovery, and [Event Execution](../implementation/08_EVENT_EXECUTION.md) for one notification and one timeline projection per event.

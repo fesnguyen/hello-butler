@@ -111,7 +111,7 @@ It can:
 - Request clarification when essential information is missing.
 - Confirm its understanding when necessary.
 
-Ordinary interactions use text responses. Spoken conversational responses are outside the initial scope.
+All interactions appear in one compact conversation, including voice transcriptions, text, Butler responses and event notifications. Optional spoken responses respect user settings.
 
 ### 3.7 Personal Care
 
@@ -170,3 +170,5 @@ Care for their well-being.
 Respect their decisions.
 
 Be a butler, not merely a tool.
+
+Give the user a lightweight way to acknowledge and correct achievements. Keep direct event management in Daily Events and let Butler assist through the same conversation. See the [V2 roadmap](implementation/README.md).

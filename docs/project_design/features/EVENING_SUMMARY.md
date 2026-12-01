@@ -58,3 +58,7 @@ Do not automatically deliver expired summaries or restart interrupted experience
 ## Technical Design Decisions
 
 - Exact timing relative to bedtime and execution eligibility window must be specified during Technical Design.
+
+## Unified delivery surface
+
+Evening Summary is a non-achievable event and uses actual achievement outcomes from other events as inputs. See [Evening Summary implementation](../implementation/10_EVENING_SUMMARY.md) for presentation and delivery.
