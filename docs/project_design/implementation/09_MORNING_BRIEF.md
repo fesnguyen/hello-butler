@@ -4,11 +4,6 @@
 
 Wake the user at their applicable local waking time, ease them into the day and deliver a personalized briefing through a configurable sequence. Prepare valid resources for offline delivery. Own morning content, review and configuration requirements. [Planning](07_AUTOMATIC_DAILY_PLANNING.md) supplies accepted plan information. [Execution](08_EVENT_EXECUTION.md) owns timings, claims and playback mechanisms. [Settings](02_USER_SETTINGS.md) owns delivery preferences.
 
-## V1 behavior assessment
-
-- V1 defines bundled openings, warm-up groups, wait and personalized speech in build-time `AudioWorkflows`. Retain useful assets and sequential, focus-aware playback, but express V2 as validated administrator configuration. The example delay remains illustrative. [V1 AudioWorkflow.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/audio/AudioWorkflow.kt) · [V1 AudioSequence.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/audio/AudioSequence.kt) · [V1 workflow reference](../../project_source_of_truth/client/AUDIO_WORKFLOWS.md)
-- Retain separately readable text and planned local speech preparation. V2 replay plays the personalized content only. [V1 BriefContentDialog](../../../client/app/src/main/java/com/hellobutler/app/ui/main/EventComponents.kt) · [V1 EventSpeechPlayback.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/audio/EventSpeechPlayback.kt)
-
 ## Detailed UI design
 
 Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
@@ -71,9 +66,11 @@ The sequence above is illustrative. Selecting a row opens only valid fields for 
 
 ## Business rules
 
-Use the applicable wake schedule with temporary exception precedence. Sequence is ordered and administrator-controlled, including welcome, music, guidance, waiting and personalized narration as permitted. Use only typed bounded operations and approved resources. Avoid hardcoded universal timing. Briefing describes the accepted plan, meaningful commitments, circumstances, reminders and considerate advice without reading every event. Render only content valid for the accepted plan. V2 keeps wake-up assistance useful when personalization is missing, records actual delivery, and never invents delivered content. An expired or interrupted automatic sequence does not restart. The morning event is non-achievable.
+Use the applicable wake schedule with temporary exception precedence. Sequence is ordered and administrator-controlled, including welcome, music, guidance, waiting and personalized narration as permitted. Use only typed bounded operations and approved resources. Avoid hardcoded universal timing. Briefing describes the accepted plan, meaningful commitments, circumstances, reminders and considerate advice without reading every event. Render only content valid for the accepted plan. Keep wake-up assistance useful when personalization is missing, records actual delivery, and never invents delivered content. An expired or interrupted automatic sequence does not restart. The morning event is non-achievable.
 
 ## Execution flows
+
+Generate personalized briefing content through [LangGraph Butler Processing](../workflows/BUTLER_PROCESSING.md). Approved remote speech is prepared before the trigger and stored durably on the device. [The roadmap](README.md#open-product-decisions) tracks provider and accounting approval.
 
 Nightly planning or material refresh → validate accepted plan and briefing revision → synchronize event, sequence and content → schedule independently and prepare relevant assets → validate event and resources at wake time and before continuations → execute allowed steps or truthful partial fallback → store actual outcome. Manual review and replay use available canonical content independently of the due sequence.
 

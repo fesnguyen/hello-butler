@@ -22,7 +22,7 @@ Apply these steps proportionally to the task. Do not repeat previously approved 
 
 ## 3. Documentation
 
-`docs/project_design/` defines the product and its technical design.
+The rebuild specification consists of [product and technical design](docs/project_design/), [development setup](docs/DEVELOPMENT.md), [deployment operations](docs/DEPLOYMENT.md) and these engineering instructions. Begin implementation with [Project Foundation](docs/project_design/implementation/00_PROJECT_FOUNDATION.md) in `backend/` and `client/`. Prior implementations and their documentation are historical references.
 
 - Read relevant documents before working.
 - Approved specifications define intended behavior; source code represents current implementation.
@@ -34,7 +34,7 @@ Apply these steps proportionally to the task. Do not repeat previously approved 
 
 ## 4. Plan Before Implementation
 
-Inspect relevant existing code before proposing technical changes.
+Inspect relevant code when changing an implementation. The clean-slate foundation starts from the authoritative specifications.
 
 For substantial changes, identify:
 
@@ -66,7 +66,7 @@ Keep important workflows visible through recognizable orchestration entry points
 
 Avoid speculative features, generic managers, unnecessary wrappers, excessive fragmentation and premature optimization.
 
-Reuse what works, simplify what is complex, and replace what no longer satisfies the approved design.
+Reuse proven patterns, approved assets and shared code within the rebuild when they satisfy the specification. Keep the new implementation independent of prior application code, schemas and compatibility layers.
 
 ## 6. Code and Comment Style
 

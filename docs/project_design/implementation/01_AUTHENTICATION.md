@@ -2,13 +2,7 @@
 
 ## Objective and scope
 
-Register or sign in with email/password or Google, restore an existing session, and sign out safely. This is the entry gate for all account-scoped features. [User Settings](02_USER_SETTINGS.md) owns profile and the sign-out entry point. Password recovery, provider unlinking and V1 account migration need separate decisions.
-
-## V1 behavior assessment
-
-- `AuthContent` places the Google button above the email form and toggles registration on the same screen. Retain the layout, password reveal control and inline validation. [V1 AuthScreen.kt](../../../client/app/src/main/java/com/hellobutler/app/auth/AuthScreen.kt)
-- `restoreSession` retains local access on a transient refresh failure. `refreshAfterUnauthorized` coalesces refresh and `logout` invalidates the session locally even on request failure. Retain the outcomes, and give the user clearer recovery feedback. [V1 AuthRepository.kt](../../../client/app/src/main/java/com/hellobutler/app/auth/AuthRepository.kt) · [SecureSessionStore.kt](../../../client/app/src/main/java/com/hellobutler/app/auth/SecureSessionStore.kt)
-- `register`, `google`, `refresh` and `logout` establish the account/session capabilities to preserve. V1 requires a verified Google email, reuses a matched provider subject, and rejects an unlinked Google identity when that email already exists. Keep server-side identity verification. V2 migration and any new linking behavior require approval. [V1 auth service](../../../backend/app/application/auth/service.py)
+Register or sign in with email/password or Google, restore an existing session, and sign out safely. This is the entry gate for all account-scoped features. [User Settings](02_USER_SETTINGS.md) owns profile and the sign-out entry point. Password recovery and provider linking require separate product decisions. This specification assumes a fresh account database.
 
 ## Detailed UI design
 
@@ -59,13 +53,17 @@ Google account picker                 Sign-in failure
 |---|---|---|
 | Signed out, tap the footer | Switch mode in the same form, keep email, clear password and previous errors | No request. Back from registration returns to sign in |
 | Enter email/password, tap primary action | Validate email and required credentials, show inline error or busy state | Valid registration or login opens the account's conversation after local session installation. Duplicate email on registration offers sign-in. Invalid credentials preserve the form and allow retry |
-| Tap Continue with Google | Open system account picker and submit selected proof once | Dismissal returns to idle. Unavailable or rejected provider shows actionable error and leaves the email form available |
+| Tap Continue with Google | Open system account picker and submit selected proof once for server verification | Dismissal returns to idle. Unavailable or rejected provider shows actionable error and leaves the email form available |
 | Launch with a cached session | Restore account ownership before displaying cached content, then refresh when possible | Network failure keeps access to that account's available offline data. Definitive rejection returns to sign in and hides all private surfaces |
 | Tap Sign out in Settings and confirm | Gate private surfaces immediately and invalidate local access while handling revocation | Return to sign in even if offline. Widget, playback, notifications and pending account jobs stop exposing the previous account. Cancelling confirmation leaves the session active |
 
 ## Business rules
 
-Account ownership follows a stable backend user ID. Backend derives identity from the authenticated session and checks resource ownership. Client serializes refresh for one current session and retries an eligible unauthorized request at most once. Treat transport errors differently from an invalid or revoked session. Credentials and auth proofs must not appear in logs, drafts or UI errors. Reuse the V1 eight-character registration minimum as the retained baseline pending a changed password policy. Login validates credentials against the account rather than imposing new registration rules on existing credentials.
+Account ownership follows a stable backend user ID. Backend derives identity from the authenticated session and checks resource ownership. Client serializes refresh for one current session and retries an eligible unauthorized request at most once. Treat transport errors differently from an invalid or revoked session. Credentials and auth proofs must not appear in logs, drafts or UI errors. Require at least eight characters at registration and hash passwords with Argon2. Normalize email by trimming and lowercasing, and enforce uniqueness atomically. Login validates credentials against the account rather than imposing new registration rules on existing credentials.
+
+JWT access tokens default to 15 minutes. Use the configured algorithm, issuer and audience, and require expiration and a stable user ID as subject. Refresh sessions default to 30 days. Issue a cryptographically random opaque refresh token, store only its SHA-256 digest server-side, and enforce expiry and revocation atomically when refreshing. On Android, keep access tokens in memory and protect the persisted refresh token with an Android Keystore-backed AES-256-GCM key and a fresh nonce per encryption.
+
+Credential Manager obtains the Google ID token using the Web OAuth client ID; send the proof to the backend over HTTPS in production. Verify the signature, expiration, Google issuer, configured audience, nonblank provider subject and verified email server-side. Resolve established identities by provider and subject. If a verified email matches an existing account without that Google identity, reject the sign-in and direct the user to the existing method. Do not merge identities based solely on email. See [Google OAuth setup](../../DEVELOPMENT.md#google-oauth).
 
 ## Execution flows
 
@@ -73,7 +71,7 @@ Account ownership follows a stable backend user ID. Backend derives identity fro
 2. Backend validates identity, enforces uniqueness, and creates authenticated session credentials for the resolved account.
 3. Install credentials and account binding, then restore only that account's local data and enable synchronization.
 4. On expiry, share one refresh result across concurrent requests. On definitive failure, revoke local access and route to sign-in. A late response from a previous session cannot reinstall its credentials.
-5. Sign-out cancels or invalidates account work and clears private displays. Attempt server revocation when credentials and connectivity allow.
+5. Sign-out cancels or invalidates account work, removes persisted credentials, clears account-specific local data, notifications and prepared media, and redraws private surfaces including all widgets. Attempt server revocation when credentials and connectivity allow.
 
 ## Information and state requirements
 
@@ -92,4 +90,4 @@ Network loss after credential submission enables retry without duplicate account
 
 ## Implementation boundaries and verification
 
-Backend owns provider verification, credential issuance/rotation and revocation. Client owns secure storage, session gating and account-scoped cleanup. Test rejection, refresh races and cross-account reads. On Android verify scroll/keyboard, picker dismissal, restore and offline logout with a widget. See the [roadmap](README.md#open-product-decisions) for account migration, provider linking and pending offline writes on logout.
+Backend owns provider verification, credential issuance/rotation and revocation. Client owns secure storage, session gating and account-scoped cleanup. Test rejection, refresh races and cross-account reads. On Android verify scroll/keyboard, picker dismissal, restore and offline logout with a widget. Test invalid Google audience or issuer, unverified email, existing unlinked email and revoked refresh credentials.

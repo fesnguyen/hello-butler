@@ -1,6 +1,6 @@
-# Hello Butler V2 — Technical Design
+# Hello Butler — Technical Design
 
-Status: Proposed technical baseline for review
+Approved requirements are stated directly. Unresolved policies are tracked in the [implementation roadmap](implementation/README.md#open-product-decisions).
 
 ## 1. Purpose and scope
 
@@ -10,7 +10,7 @@ The three business workflows are Butler Processing, Data Management and Daily Ev
 
 ## 2. Architecture
 
-Use a modular FastAPI backend with PostgreSQL and an Android application using Kotlin, Jetpack Compose and Room. Use authenticated HTTPS for communication, Android scheduling facilities for local execution, and background work for durable synchronization and resource preparation. These technology choices are proposed defaults.
+Use a modular FastAPI backend with PostgreSQL and an Android application using Kotlin, Jetpack Compose and Room. Use authenticated API communication over HTTPS outside the scoped local development connection. Use Android scheduling facilities for local execution and background work for durable synchronization and resource preparation. See [Project Foundation](implementation/00_PROJECT_FOUNDATION.md) for the required stack and [Development](../DEVELOPMENT.md#configuration-contract) for environment variables, defaults and ownership.
 
 ```mermaid
 flowchart TD
@@ -21,13 +21,13 @@ flowchart TD
     Local --> Execution[Daily event execution]
     Execution --> Resources[Local resources and playback]
     Execution --> API
-    API --> Processing[Butler processing]
+    API --> Processing[Butler processing with LangGraph]
     Trigger[Backend nightly trigger] --> Processing
     API --> Data[Authoritative data management]
     Processing --> AI[AI provider]
     Processing --> Data
     Data --> DB[(PostgreSQL)]
-    API --> TTS[Speech generation]
+    API --> Speech[Briefing speech generation]
 ```
 
 ### Backend responsibilities
@@ -36,7 +36,7 @@ flowchart TD
 - Maintain authoritative synchronized personal context, daily events, conversation history and generated content.
 - Perform intelligent processing, validate decisions and apply accepted changes.
 - Initiate nightly preparation independently of Android availability.
-- Provide synchronization and speech generation capabilities.
+- Provide synchronization and coordinate approved remote briefing speech generation. Speech generation uses remote providers. The app can play previously prepared audio offline.
 
 ### Android responsibilities
 
@@ -74,7 +74,7 @@ Distinguish reversible achievement for achievable events (unknown, completed, no
 
 ## 4. Butler Processing
 
-Use one cohesive processing entry point with purpose-specific input selection, allowed decisions and output validation. This is a logical contract, not a requirement for a single endpoint or class.
+Use LangGraph for Butler processing. Use one cohesive processing entry point with purpose-specific input selection, allowed decisions and output validation. This is a logical contract, not a requirement for a single endpoint or class.
 
 | Purpose | Input | Expected output |
 |---|---|---|
@@ -89,15 +89,21 @@ A request carries an authenticated user identity, unique request identity, purpo
 
 AI output is structured: faithful transcription when applicable, proposed context and event operations, dependencies between operations, clarification needs and generated content. Existing records are referenced by ID. The application assigns new persistent identities. Validate types, ownership, scope, temporal rules and permitted actions before applying anything. Treat AI output as untrusted data.
 
-Natural interaction uses one AI invocation per processing attempt, including transcription. Prefer one invocation for nightly planning and Morning Brief together. Do not invoke AI solely to produce failure feedback. The application constructs truthful outcome feedback when proposed success statements no longer match actual results.
+Prefer one AI invocation for an ordinary natural interaction attempt, including transcription when applicable. Prefer one invocation for nightly planning and Morning Brief together. Do not invoke AI solely to produce failure feedback. The application constructs truthful outcome feedback when proposed success statements no longer match actual results.
 
 Independent valid intentions may succeed separately; dependent operations must not proceed when prerequisites fail. Ordinary questions require no mutations. Context maintenance must preserve future and uncertain information.
+
+### Recent conversation selection
+
+For ordinary natural interaction, `BUTLER_HISTORY_WINDOW_MINUTES` defaults to 30 minutes and `BUTLER_HISTORY_LIMIT` defaults to six individual messages. Use the processing time as the reference. Filter eligible stored conversation messages to the authenticated account and the configured window, including its cutoff. Select the newest messages up to the configured count, then present them to the model in chronological order. Use a consistent order when timestamps match.
+
+This selection only bounds the messages supplied to the model. It leaves persistent conversation history intact. Select applicable long-term Personal Context and relevant Daily Events independently. Pass the current user input separately. Pending clarification information, when eligible, is a separate input governed by the [clarification and retention policy](implementation/README.md#open-product-decisions).
 
 ### Interaction lifecycle
 
 Validate input before superseding previous work. Empty input must not cancel a valid interaction. A newer valid interaction cancels unfinished natural interaction processing, but not unrelated scheduled responsibilities or already committed changes. Check cancellation at the mutation boundary, not only during AI processing.
 
-Persist request identity and state sufficiently to recover from connection loss. Repeated submissions of the same request must not repeat committed mutations. Allow at most one unresolved offline interaction; disable further submission until it resolves. Store actual delivered response and faithful user text in history. Conversational responses always include text; optional speech follows settings.
+Persist request identity and state sufficiently to recover from connection loss. Repeated submissions of the same request must not repeat committed mutations. Allow at most one unresolved offline interaction; disable further submission until it resolves. Store actual delivered response and faithful user text in history. Conversational responses are text only.
 
 ## 5. Data Management
 
@@ -129,7 +135,7 @@ Nightly preparation must be idempotent per user and target date, preserve cancel
 
 ## 7. Daily Event Execution
 
-Use one logical execution flow for scheduled assistance. Event requirements determine whether notification, speech, configured sequence or no delivery is necessary. Reminder lead time applies to any eligible event, not only a dedicated reminder category.
+Use one logical execution flow for scheduled assistance. [Event Execution](implementation/08_EVENT_EXECUTION.md) owns scheduling, preparation, playback and recovery behavior. Event requirements determine whether notification, speech, configured sequence or no delivery is necessary. Reminder lead time applies to any eligible event, not only a dedicated reminder category.
 
 ### Preparation
 
@@ -148,7 +154,7 @@ Obsolete triggers stop without changing the current occurrence outcome. Recovery
 
 ### Audio and configuration
 
-Support an administrator-configurable ordered morning sequence containing speech, music or other approved audio, guidance and waiting periods. Validate configuration and referenced resources before activation. Use a bounded set of typed operations, not arbitrary executable instructions. Prepare the active sequence and personalized content locally. Respect user delivery preferences, audio focus and Android permissions. If personalized content is missing or stale, provide valid available wake-up assistance and truthful fallback; record partial delivery. For ordinary reminders, timely notification is the fallback when speech is unavailable. Evening Summary requires connectivity for fresh generation; use a timely generic notification when possible if generation fails.
+Support an administrator-configurable ordered morning sequence containing speech, music or other approved audio, guidance and waiting periods. Validate configuration and referenced resources before activation. Use a bounded set of typed operations, not arbitrary executable instructions. Prepare the active sequence and personalized content locally. Respect user delivery preferences, audio focus and Android permissions. If personalized content is missing or stale, provide valid available wake-up assistance and truthful fallback; record partial delivery. For ordinary reminders, timely notification is the fallback when compatible audio is unavailable. See [Event Execution](implementation/08_EVENT_EXECUTION.md) for playback and the roadmap for unresolved generation policies. Evening Summary requires connectivity for fresh generation; use a timely generic notification when possible if generation fails.
 
 ## 8. Communication contracts
 
@@ -159,7 +165,7 @@ Contracts must distinguish accepted, pending, completed, cancelled, validation f
 ## 9. Reliability and security
 
 - Enforce user ownership at every backend data and resource boundary; administrator operations require separate authorization.
-- Keep provider credentials server-side; protect authentication tokens on Android. Use HTTPS and avoid logging private context, voice content or credentials unnecessarily.
+- Keep provider credentials server-side; protect authentication tokens on Android. Scope cleartext to local development and require HTTPS for production traffic. Avoid logging private context, voice content or credentials unnecessarily.
 - Validate AI outputs and administrator configuration; neither can bypass application authorization or execute arbitrary code.
 - Use transactions and durable idempotency identities for operations with side effects. Avoid holding database transactions open during AI or network calls.
 - Handle cancellation and stale revisions at commit boundaries. Recover interrupted work without duplicating mutations or automatic delivery.
@@ -173,6 +179,7 @@ Contracts must distinguish accepted, pending, completed, cancelled, validation f
 | Ordinary question | Accurate response without unnecessary mutation |
 | Cancel gym and request meeting with missing time | Cancellation succeeds; meeting clarification remains |
 | Empty voice submission | Existing valid request is unaffected |
+| Configured history window and cap | Exclude messages from other accounts and outside the window. Supply at most the configured number of newest eligible messages in chronological order while preserving stored history. Verify the defaults and an overridden window and cap |
 | New valid interaction during processing | Uncommitted superseded decisions cannot apply |
 | Offline interaction | One pending request, further submission disabled until resolved |
 | Offline context edit | Durable local change; synchronization preserves intent |
@@ -193,14 +200,14 @@ Use focused unit tests for business invariants, integration tests for persistenc
 
 ## 11. Implementation strategy
 
-Implement cohesive vertical slices in the order specified in implementation/README.md. Each initiative defines its scope, contracts, behavior scenarios and verification. The agent may choose file organization, class boundaries, libraries and internal algorithms, provided the design and acceptance criteria are satisfied. Avoid speculative abstractions and duplicate sources of truth.
+Implement and functionally verify cohesive vertical slices in the order specified in the [roadmap](implementation/README.md) using an isolated development environment. [Production deployment](../DEPLOYMENT.md) follows implementation and functional verification as a separate phase. Production rollout contracts and operations are outside the implementation gates. Each initiative defines its scope, contracts, behavior scenarios and verification. The agent may choose file organization, class boundaries, libraries and internal algorithms, provided the design and acceptance criteria are satisfied. Avoid speculative abstractions and duplicate sources of truth.
 
 ## 12. Decisions requiring finalization before affected implementation
 
-Resolve affected policy items in the [roadmap](implementation/README.md#open-product-decisions) before coding, including scheduling windows, audio formats, multi-device ownership, provider identity and retention. The proposed architecture and technology choices are reviewable defaults.
+Resolve affected policy items in the [roadmap](implementation/README.md#open-product-decisions) before coding, including scheduling windows, audio formats, multi-device ownership, provider identity and retention. The foundation and LangGraph requirement apply from their respective stages.
 
 ## 13. Unified timeline and staged implementation
 
-Conversation, notifications and the widget share account-scoped data from owning features. Conversation projects accepted messages and Daily Events. Notification phases use the same event identity and shared achievement mutation. The widget reads the same conversation and player state and sends quick notes to Personal Context. See [Event Execution](implementation/08_EVENT_EXECUTION.md) and [Home Screen Widget](implementation/11_HOME_SCREEN_WIDGET.md) for surface-specific behavior.
+Conversation, notifications and the widget share account-scoped data from owning features. Conversation projects accepted messages and Daily Events. Notification phases use the same event identity and shared achievement mutation. The widget projects recent authorized conversation blocks and routes Talk to foreground capture. See [Event Execution](implementation/08_EVENT_EXECUTION.md) and [Home Screen Widget](implementation/11_HOME_SCREEN_WIDGET.md) for surface-specific behavior.
 
-Implement identity, settings essentials, Personal Context and then Natural Interaction. Follow with event management and task fulfillment, then planning, execution, briefings and widget. Use V1 as behavior reference, not architecture. Use the [implementation roadmap](implementation/README.md) for stage gates and the [shared UI design](implementation/UI_DESIGN.md) for navigation and visual conventions. Resolve open decisions before the affected behavior is implemented.
+Start with a clean Project Foundation in `backend/` and `client/`, then build functional slices from Authentication through Home Screen Widget. Use the [implementation roadmap](implementation/README.md) for stage gates and the [shared UI design](implementation/UI_DESIGN.md) for navigation and visual conventions. Resolve open decisions before the affected behavior is implemented.

@@ -4,12 +4,6 @@
 
 After milestone 1 establishes personal understanding, let Talk and Text create, edit, reschedule, cancel and retrieve events, adjust remaining activities, and manage commitments. Requirements depend on [Natural Interaction](04_NATURAL_INTERACTION.md), [Personal Context](03_PERSONAL_CONTEXT.md), [Daily Events](05_DAILY_EVENT_MANAGEMENT.md), and deterministic [Data Management](../workflows/DATA_MANAGEMENT.md). Keep automatic planning and manual editing in their own flows.
 
-## V1 behavior assessment
-
-- V1 supports action proposals for event changes and context, and sends them through a shared request lifecycle. Retain the ability to complete work asynchronously and return the actual outcome. V2 removes the need for mode-dependent authorization and replaces any inferred broad scope with explicit target rules. [V1 daily_event actions](../../../backend/app/application/butler/actions/daily_event.py) · [V1 request acceptance and completion](../../../backend/app/application/butler/requests.py)
-- V1 models Upcoming edits at occurrence or rule scope. Use that distinction for “today's” versus “all” without importing its response schema or matching heuristics. [V1 upcoming.py](../../../backend/app/application/upcoming.py)
-- V1 `sendText` and `finishRecording` submit text and finished voice capture from the same main ViewModel. V2 keeps the immediate capture feedback while giving both input media the same task capabilities. [V1 MainViewModel.kt](../../../client/app/src/main/java/com/hellobutler/app/ui/main/MainViewModel.kt)
-
 ## Detailed UI design
 
 Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
@@ -56,6 +50,8 @@ The accepted cancellation changes the existing event projection once. The follow
 One structured processing attempt per request as defined in Natural Interaction. Each proposed operation includes known target ID when updating, intended scope, expected revision, allowed fields, and any prerequisites. The backend alone assigns new persistent IDs and checks account, scope, time, conflict and business validity. A known fixed commitment is preserved on conflicting input. A flexible activity may use a suitable slot. Exact timings and durations are optional where the user has not provided them. Distinguish answer, clarification, pending approval, accepted and failed work. The final response may acknowledge only accepted outcomes. Routine reminder wording is deterministic after the event exists.
 
 ## Execution flows
+
+Use the shared [LangGraph Butler Processing workflow](../workflows/BUTLER_PROCESSING.md). A typed or spoken request has the same action permissions and writes through the same deterministic validation as direct edits.
 
 Accept valid input → gather current events, relevant context and revisions → interpret intents and dependencies → validate each operation → stop stale or cancelled uncommitted operations at commit boundary → apply independent valid operations and reconcile dependent groups → return actual changed records/outcomes → update shared projections and scheduled work. Build truthful failure feedback without another AI call solely to rewrite a reply. A newer valid request never rolls back an already committed intent.
 

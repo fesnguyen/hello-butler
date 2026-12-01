@@ -1,626 +1,75 @@
-# DEVELOPMENT.md
+# Hello Butler development
 
-# Hello Butler Development Guide
+This guide specifies the rebuild’s Windows development setup. The commands are the target workflow once [Project Foundation](project_design/implementation/00_PROJECT_FOUNDATION.md) has been implemented. Use a separate database, Compose project and Android debug identity from any running installation. Complete implementation and functional verification locally. The [production deployment phase](DEPLOYMENT.md) will finalize rollout configuration, signing and publication afterward.
 
-This document contains the practical setup for running, debugging, checking, and maintaining the Hello Butler repository during development.
+## Prerequisites
 
-Product behavior belongs in `docs/project_source_of_truth/PROJECT.md`. Engineering rules belong in `docs/project_source_of_truth/ENGINEERING.md`.
+Install Docker Desktop with Compose, Python 3.12+, `uv`, Android Studio, JDK 17, Android SDK Platform 35, Build Tools 35.0.0, platform-tools and an emulator. Set `JAVA_HOME` to the JDK and `ANDROID_HOME` to the Android SDK and make `adb` available on PATH. Use the checked-in Gradle wrapper. Node 24+ and pnpm are needed only for Showcase and Admin work.
 
----
+## Configuration contract
 
-# Repository Layout
+Use root `.env.example` as a template of names and placeholders. Copy it to a private `.env.dev` for local development. The operator-managed `.env.production` described in [Deployment](DEPLOYMENT.md) belongs to the future deployment phase. The Compose `--env-file` controls interpolation. A container receives variables only through its declared environment or env-file settings. Uvicorn uses the appropriate explicit env file. A rebuild must validate the active environment and refuse missing required values or ambiguous database targeting.
 
-```text
-hello-butler/
-├── backend/
-│   ├── .env
-│   ├── .venv/
-│   ├── alembic/
-│   ├── app/
-│   ├── alembic.ini
-│   ├── pyproject.toml
-│   └── uv.lock
-├── docs/
-├── .vscode/
-│   └── launch.json
-└── compose.yaml
-```
+| Owner and variables | Required and defaults |
+|---|---|
+| Compose: `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Required per environment. Use a distinct database name, role and generated password for every environment. |
+| Compose: `POSTGRES_HOST_PORT` | Development defaults to loopback port 5433. Production uses the private Compose network and does not need to publish PostgreSQL. |
+| Backend: `APP_ENV`, `DATABASE_URL` | Explicit environment and SQLAlchemy async URL required. A host dev process uses `127.0.0.1:5433`; a Compose backend uses `postgres:5432`. Percent-encode credentials in the URL if necessary. |
+| Authentication: `JWT_SECRET`, `JWT_ALGORITHM`, `JWT_ISSUER`, `JWT_AUDIENCE`, `ACCESS_TOKEN_MINUTES`, `REFRESH_SESSION_DAYS` | Secret required once authentication is active, at least 32 random bytes. Defaults HS256, `hello-butler`, `hello-butler-api`, 15 and 30 respectively. Separate signing keys per environment. |
+| Authentication: `GOOGLE_OAUTH_CLIENT_ID` | Web OAuth client ID required when Google sign-in is enabled. Development can omit Google setup when verifying unrelated features. |
+| Butler: `OPENAI_API_KEY`, `OPENAI_MODEL`, `BUTLER_AUDIO_MODEL` | Server secret and explicit text model required for live AI. Configure voice-capable input model when Talk requires it. No provider credentials on Android. Select and validate supported model IDs during feature implementation. |
+| Butler recent history: `BUTLER_HISTORY_WINDOW_MINUTES`, `BUTLER_HISTORY_LIMIT` | Optional backend overrides. Defaults are 30 minutes and six individual messages. These settings only affect [recent messages supplied to the AI](project_design/TECHNICAL_DESIGN.md#recent-conversation-selection). |
+| Briefings: `BUTLER_TTS_MODEL`, `BUTLER_AUDIO_VOICE`, `BUTLER_AUDIO_ROOT` | Model and voice apply after remote briefing speech approval. Use an explicit model and voice for that environment. Audio root defaults to private `data/butler_audio` and must be a durable writable mount in production if stored there. |
+| Firebase backend: `FIREBASE_PROJECT_ID`, `FIREBASE_CREDENTIALS_PATH` | Optional locally. Required when server push is enabled. Path points to a privately mounted service-account JSON file readable by the process. |
+| Android Gradle: `BACKEND_BASE_URL`, `GOOGLE_SERVER_CLIENT_ID` | Debug URL defaults to `http://10.0.2.2:8001/`; release requires explicit HTTPS. Google ID matches the backend audience for the chosen environment. |
+| Android Gradle: `FIREBASE_APPLICATION_ID`, `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_SENDER_ID` | Required together when push is enabled. Values identify the registered Android Firebase client. Server credentials remain separate. |
 
-`backend/.env` and `.vscode/launch.json` are local developer files and should not contain committed secrets.
+New feature settings must define their owner, validated range, defaults and behavior when absent. Pending choices, including scheduling defaults, generation limits and accounting, live in the [decision register](project_design/implementation/README.md#open-product-decisions).
 
----
+## Start the database and API
 
-# Prerequisites
+Run from the repository root in PowerShell. Set `APP_ENV=development` and `POSTGRES_DB=hello_butler_dev` in `.env.dev`. Choose a dedicated development user/password and set `DATABASE_URL=postgresql+asyncpg://<dev-user>:<dev-password>@127.0.0.1:5433/hello_butler_dev` with those values. Check that exported environment variables do not override the development target. The foundation Compose service uses PostgreSQL 16, waits on a `pg_isready` health check, binds the dev database to loopback and keeps its named volume scoped to the Compose project. Use a unique project name and a free port. If 5433 is occupied, choose another port such as 5434 and change both `POSTGRES_HOST_PORT` and the URL in `.env.dev`. A different Compose project alone does not avoid a host port collision.
 
-Install:
+~~~powershell
+if (-not (Test-Path .env.dev)) { Copy-Item .env.example .env.dev }
+# Edit .env.dev with development-only values before starting.
+docker compose -p hello-butler-dev --env-file .env.dev up -d --wait postgres
+if ($LASTEXITCODE -ne 0) { throw 'PostgreSQL startup failed' }
+docker compose -p hello-butler-dev --env-file .env.dev exec postgres pg_isready
+Push-Location backend
+uv sync --locked
+# The Alembic environment reads DATABASE_URL from the explicit dev env file.
+uv run --env-file ../.env.dev alembic upgrade head
+if ($LASTEXITCODE -ne 0) { throw 'Migration failed' }
+uv run --env-file ../.env.dev alembic current
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8001 --reload --env-file ../.env.dev
+Pop-Location
+~~~
 
-- Python 3.12+
-- `uv`
-- Docker
-- Docker Compose
-- VS Code + Python extension for debugging, if desired
+Open a second terminal for `Invoke-RestMethod http://127.0.0.1:8001/health` and `Invoke-RestMethod http://127.0.0.1:8001/ready`. The first checks the process and the second checks its database and schema. Stop the dev stack with `docker compose -p hello-butler-dev --env-file .env.dev down` to retain data. Review every migration against an isolated database. Before running any migration, check the intended Compose project, host, database and role without printing credentials.
 
-Check:
+Use `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` from `backend/`. Run the slice’s configured automated checks and relevant device scenarios. Commit the lockfile with intentional dependency changes. Generate an independent development signing secret, for example with `uv run python -c "import secrets; print(secrets.token_urlsafe(32))"` when alone in a private terminal. Save it in the local env file and keep it out of logs, shell transcripts and commits.
 
-```bash
-python3 --version
-uv --version
-docker --version
-docker compose version
-```
+## VS Code debugging
 
----
+Open the repository, select `backend\.venv\Scripts\python.exe` and use the Python debugger with module `uvicorn`, working directory `backend/`, arguments `app.main:app --host 127.0.0.1 --port 8001 --env-file ../.env.dev`, and reload disabled so breakpoints run in the debugged process. Shut down any API or local Showcase process already using port 8001, or assign one of them a different port.
 
-# Environment Configuration
+## Android connectivity
 
-Create `backend/.env`:
+~~~powershell
+Set-Location client
+.\gradlew.bat assembleDebug "-PBACKEND_BASE_URL=http://10.0.2.2:8001/"
+.\gradlew.bat installDebug "-PBACKEND_BASE_URL=http://10.0.2.2:8001/"
+~~~
 
-```env
-# Application
-APP_ENV=development
+The [emulator’s host-loopback alias](https://developer.android.com/studio/run/emulator-networking-address) reaches the Windows API at port 8001. On a USB device with debugging enabled, run `adb reverse tcp:8001 tcp:8001` and build with `-PBACKEND_BASE_URL=http://127.0.0.1:8001/`. On a trusted private LAN, bind dev Uvicorn to the Windows LAN address or `0.0.0.0`, restrict Windows Firewall access to that network, and use `http://<windows-lan-ip>:8001/`. Remove the LAN binding when finished. Gradle overrides can be passed via `-P` or private local Gradle properties. Keep test builds isolated from production account data and signing.
 
-# PostgreSQL
-DATABASE_URL=postgresql+asyncpg://hello_butler:hello_butler@localhost:5433/hello_butler
+## Google OAuth
 
-# Authentication
-JWT_SECRET=replace-with-a-random-secret-at-least-32-bytes
-JWT_ALGORITHM=HS256
-JWT_ISSUER=hello-butler
-JWT_AUDIENCE=hello-butler-api
-ACCESS_TOKEN_MINUTES=15
-REFRESH_SESSION_DAYS=30
-PASSWORD_MIN_LENGTH=8
+1. Configure the Google Cloud consent screen and test accounts for the development environment. Create an Android OAuth client with the actual application ID and the corresponding certificate SHA-1. Use `.\gradlew.bat signingReport` for debug credentials.
+2. During the deployment phase, register the release package and the certificate that signs the delivered APK separately. For Play distribution use the Play app-signing certificate, and for direct Showcase distribution use the certificate on the signed artifact. Obtain it using `apksigner verify --print-certs`.
+3. Create a Web application OAuth client. Use its ID as both Android `GOOGLE_SERVER_CLIENT_ID` and backend `GOOGLE_OAUTH_CLIENT_ID`. Credential Manager requests an ID token for that audience. See [Android’s Credential Manager guide](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation) and the [server validation rules](project_design/implementation/01_AUTHENTICATION.md#business-rules).
 
-# Google authentication
-GOOGLE_OAUTH_CLIENT_ID=replace-with-google-oauth-client-id
+## Firebase and live AI verification
 
-# OpenAI / Butler
-OPENAI_API_KEY=replace-with-openai-api-key
-OPENAI_MODEL=replace-with-configured-model
-BUTLER_DEFAULT_TIMEZONE=Asia/Ho_Chi_Minh
-MORNING_BRIEF_DEFAULT_TIME=06:05
-EVENING_PREPARATION_TIME=22:30
-GOOD_NIGHT_SUMMARY_TIME=22:45
-
-# Firebase Cloud Messaging (optional locally; required for server wake-up hints)
-FIREBASE_PROJECT_ID=replace-with-firebase-project-id
-FIREBASE_CREDENTIALS_PATH=/absolute/path/to/firebase-service-account.json
-```
-
-Generate a suitable local JWT secret with:
-
-```bash
-openssl rand -hex 32
-```
-
-Never commit real values for `JWT_SECRET`, `OPENAI_API_KEY`, Google credentials, access tokens, refresh tokens, or other private credentials.
-
-The backend configuration loads `.env` through Pydantic Settings.
-
----
-
-# Install Backend Dependencies
-
-From the repository root:
-
-```bash
-cd backend
-uv sync
-```
-
-`uv sync` creates/updates the local `.venv` and installs dependencies from `pyproject.toml` / `uv.lock`.
-
-Normally do not manually activate the virtual environment. Prefer running commands through `uv run`.
-
----
-
-# PostgreSQL with Docker Compose
-
-PostgreSQL runs through the repository-level `compose.yaml`.
-
-From the repository root:
-
-```bash
-docker compose up -d
-```
-
-Current development mapping:
-
-```text
-Host:      localhost:5433
-Container: postgres:5432
-Database:  hello_butler
-User:      hello_butler
-```
-
-Check running services:
-
-```bash
-docker compose ps
-```
-
-View PostgreSQL logs:
-
-```bash
-docker compose logs postgres
-```
-
-Follow logs:
-
-```bash
-docker compose logs -f postgres
-```
-
-Stop containers:
-
-```bash
-docker compose stop
-```
-
-Stop and remove containers while keeping the named PostgreSQL volume:
-
-```bash
-docker compose down
-```
-
-Remove containers and persisted PostgreSQL development data:
-
-```bash
-docker compose down -v
-```
-
-Use `down -v` only when intentionally resetting the local database.
-
----
-
-# Database Migrations
-
-Run migrations explicitly. Migrations are not coupled to FastAPI startup.
-
-From `backend/`:
-
-```bash
-uv run alembic upgrade head
-```
-
-Check the current migration:
-
-```bash
-uv run alembic current
-```
-
-View migration history:
-
-```bash
-uv run alembic history
-```
-
-Create a migration after an intentional SQLAlchemy schema change:
-
-```bash
-uv run alembic revision --autogenerate -m "describe schema change"
-```
-
-Always inspect autogenerated migrations before applying them.
-
-Rollback one revision when deliberately needed:
-
-```bash
-uv run alembic downgrade -1
-```
-
----
-
-# Run the Backend Normally
-
-First ensure PostgreSQL is running:
-
-```bash
-docker compose up -d
-```
-
-Then:
-
-```bash
-cd backend
-uv sync
-uv run alembic upgrade head
-uv run fastapi dev app/main.py
-```
-
-Alternative Uvicorn command:
-
-```bash
-uv run uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-Development endpoints:
-
-```text
-API:     http://127.0.0.1:8000
-Swagger: http://127.0.0.1:8000/docs
-OpenAPI: http://127.0.0.1:8000/openapi.json
-Health:  http://127.0.0.1:8000/health
-```
-
----
-
-# VS Code Debugging
-
-Keep the local debugger configuration at `.vscode/launch.json`:
-
-```json
-{
-    "version": "0.2.0",
-    "configurations": [
-        {
-            "name": "Hello Butler Backend",
-            "type": "debugpy",
-            "request": "launch",
-            "module": "uvicorn",
-            "args": [
-                "app.main:app",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                "8000"
-            ],
-            "cwd": "${workspaceFolder}/backend",
-            "envFile": "${workspaceFolder}/backend/.env",
-            "python": "${workspaceFolder}/backend/.venv/bin/python",
-            "justMyCode": true
-        }
-    ]
-}
-```
-
-Do not add `--reload` to the debugger configuration by default. Uvicorn reload creates a separate process and makes breakpoint behavior less predictable.
-
-Recommended first breakpoint for following the Butler request flow:
-
-```text
-backend/app/api/butler.py
-```
-
-Then call `POST /api/butler/requests/text` and step through authentication, durable request acceptance, background orchestration, LangGraph, deterministic mutation, result persistence, and completion signaling.
-
----
-
-# Authentication During Manual Development
-
-Register or log in first:
-
-```text
-POST /api/auth/register
-POST /api/auth/login
-```
-
-The response contains:
-
-```json
-{
-    "access_token": "...",
-    "refresh_token": "...",
-    "token_type": "bearer",
-    "expires_in": 900
-}
-```
-
-Protected requests use the access token:
-
-```http
-Authorization: Bearer <access_token>
-```
-
-The refresh token is used only with the refresh/logout session flow, not as the Bearer token for normal protected APIs.
-
-Example Butler request:
-
-```bash
-REQUEST_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
-
-curl -X POST 'http://127.0.0.1:8000/api/butler/requests/text' \
-  -H 'Authorization: Bearer YOUR_ACCESS_TOKEN' \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "request_id": "'"$REQUEST_ID"'",
-    "message": "What do I have today?"
-  }'
-
-curl 'http://127.0.0.1:8000/api/butler/requests/'"$REQUEST_ID" \
-  -H 'Authorization: Bearer YOUR_ACCESS_TOKEN'
-```
-
-Submission returns `202 Accepted`. Poll the request resource until its durable status is `completed` or `failed`; FCM messages are convergence hints, not result payloads.
-
----
-
-# Morning Brief End-to-End Test
-
-Start PostgreSQL and the backend, apply the current migration, then register or
-log in. Put the returned access token in a shell variable without committing it:
-
-```bash
-export BUTLER_ACCESS_TOKEN='paste-development-access-token'
-```
-
-Prepare today so its events are visible immediately. Set the Morning Brief time
-two or three minutes ahead using local `HH:MM:SS` time. The override is accepted
-only when `APP_ENV` is not `production`; production accepts the normal tomorrow
-target only:
-
-```bash
-export TARGET_DATE="$(date +%F)"
-export MORNING_BRIEF_TIME="$(date -d '+3 minutes' +%T)"
-
-curl -X POST 'http://127.0.0.1:8000/api/planning/prepare' \
-  -H "Authorization: Bearer $BUTLER_ACCESS_TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d "{\"target_date\":\"$TARGET_DATE\",\"morning_brief_time\":\"$MORNING_BRIEF_TIME\"}"
-```
-
-Omit `target_date` and `morning_brief_time` to exercise normal tomorrow planning
-and context-derived/default Morning Brief timing. Run the request twice, then
-inspect the authoritative snapshot; the plan, planner keys, and protected
-commitments should not duplicate:
-
-```bash
-curl "http://127.0.0.1:8000/api/sync/daily-plan/$TARGET_DATE" \
-  -H "Authorization: Bearer $BUTLER_ACCESS_TOKEN"
-```
-
-For a physical phone, set `BACKEND_BASE_URL` to the backend machine's LAN URL,
-and provide these Gradle properties through the user-level
-`~/.gradle/gradle.properties` file when testing FCM:
-
-```properties
-FIREBASE_APPLICATION_ID=replace-with-android-firebase-app-id
-FIREBASE_API_KEY=replace-with-firebase-api-key
-FIREBASE_PROJECT_ID=replace-with-firebase-project-id
-FIREBASE_SENDER_ID=replace-with-firebase-sender-id
-```
-
-Install the app and sign in. Synchronization runs automatically; toolbar Refresh
-is only a recovery/development action. Grant Android's
-**Alarms & reminders** special access when exact timing is required; without it,
-WorkManager posts a potentially delayed **Listen** notification. Tap Listen to
-start offline speech; this fallback does not provide unattended playback.
-Enable notifications and install an offline TTS voice. Confirm the generated
-events appear on the Main Screen, put the app in the background or swipe it away,
-and wait for local TTS. The foreground notification and Main Screen expose Stop
-while Butler speaks. Stop the backend after synchronization to verify playback
-uses Room only. Do not force-stop the app in system settings because Android then
-suppresses its alarms and work until the next manual launch.
-
-Useful device checks:
-
-```bash
-adb shell dumpsys alarm | grep hellobutler
-adb shell dumpsys jobscheduler | grep hellobutler
-adb logcat | grep -i hellobutler
-```
-
-The lifecycle now includes automatic 22:30 preparation, durable bidirectional
-event sync, FCM wake-up hints, and offline Morning Brief / Good Night Summary
-speech. Per-user timezones and user-configurable lifecycle times remain later
-product work; current server scheduling uses `BUTLER_DEFAULT_TIMEZONE`, while
-Android scheduling follows the device timezone. These zones **must match** on
-every device; use `BUTLER_DEFAULT_TIMEZONE=Asia/Ho_Chi_Minh` for Vietnam devices
-using that zone. Keep server evening preparation at 22:30 to match the client.
-
-See [daily lifecycle fix review](DAILY_LIFECYCLE_FIX_REVIEW.md) for implementation
-decisions, automated coverage, outstanding device gates and reproduction steps.
-
----
-
-# Ruff
-
-Check lint rules:
-
-```bash
-cd backend
-uv run ruff check .
-```
-
-Format:
-
-```bash
-uv run ruff format .
-```
-
-Format and then lint:
-
-```bash
-uv run ruff format . && uv run ruff check .
-```
-
-Prefer fixing the underlying issue rather than broadly disabling Ruff rules.
-
----
-
-# Pyright
-
-Run strict static type checking:
-
-```bash
-cd backend
-uv run pyright
-```
-
-Keep suppressions local and justified when an external library has incomplete or incorrect typing.
-
----
-
-# Standard Backend Verification
-
-For a normal backend change:
-
-```bash
-cd backend
-uv sync
-uv run ruff format .
-uv run ruff check .
-uv run pyright
-uv run alembic current
-```
-
-If the schema changed:
-
-```bash
-uv run alembic upgrade head
-```
-
-Then run the application and manually verify the affected endpoint/workflow.
-
-Automated tests are not required by default during the current early-development stage unless a concrete implementation need justifies one.
-
----
-
-# Typical Fresh-Start Development Session
-
-From the repository root:
-
-```bash
-docker compose up -d
-
-cd backend
-uv sync
-uv run alembic upgrade head
-uv run fastapi dev app/main.py
-```
-
-In another terminal:
-
-```bash
-cd backend
-uv run ruff check .
-uv run pyright
-```
-
-At the end of the session:
-
-```bash
-docker compose stop
-```
-
-Stopping PostgreSQL is optional; leaving the development container running is also fine.
-
----
-
-# Dependency Changes
-
-Add a runtime dependency:
-
-```bash
-cd backend
-uv add package-name
-```
-
-Add a development dependency:
-
-```bash
-uv add --dev package-name
-```
-
-Remove a dependency:
-
-```bash
-uv remove package-name
-```
-
-Commit `pyproject.toml` and `uv.lock` together when dependency changes are intentional.
-
----
-
-# Useful Docker Commands
-
-List running containers:
-
-```bash
-docker ps
-```
-
-List all containers:
-
-```bash
-docker ps -a
-```
-
-Inspect Compose services:
-
-```bash
-docker compose ps
-```
-
-Restart PostgreSQL:
-
-```bash
-docker compose restart postgres
-```
-
-Open a PostgreSQL shell inside the container:
-
-```bash
-docker compose exec postgres psql -U hello_butler -d hello_butler
-```
-
-Useful `psql` commands:
-
-```text
-\dt
-\d users
-\d auth_identities
-\d refresh_sessions
-\d daily_plans
-\d daily_events
-\d user_context_entries
-\d conversation_messages
-\q
-```
-
----
-
-# Local Files and Secrets
-
-Typical local-only files:
-
-```text
-backend/.env
-backend/.venv/
-.vscode/launch.json
-```
-
-Before committing, inspect:
-
-```bash
-git status
-git diff
-```
-
-Never commit secrets.
-
----
-
-# Development Principle
-
-Keep the normal path simple:
-
-```text
-Docker Compose
-    ↓
-PostgreSQL
-
-uv
- ↓
-FastAPI
- ↓
-Alembic / SQLAlchemy
- ↓
-Butler application
- ↓
-LangGraph
- ↓
-OpenAI Responses API
-```
-
-Use Docker for infrastructure, run the backend directly through `uv` during normal development, keep migrations explicit, and keep debugging configuration local.
+For push verification, register the actual app ID in a dedicated Firebase project, populate all four client properties, and configure the backend project and privately stored service credential for the same project. Verify device token registration, a push hint and successful sync while the test device is signed in. Then disable push temporarily and verify synchronization works through reconnect or launch. Use isolated provider projects in development. Verify both ordinary text and voice input with authorized test data and confirm the app displays the actual response.

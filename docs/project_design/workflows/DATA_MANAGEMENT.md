@@ -4,7 +4,7 @@
 
 Maintain consistent Personal Context, Daily Events and generated content across direct user changes, Butler decisions and synchronization. This is deterministic application responsibility; AI is not required for ordinary data edits.
 
-Related requirements: ../features/PERSONAL_CONTEXT.md, ../features/DAILY_PLANNING.md and ../features/NATURAL_INTERACTION.md.
+See [Personal Context](../features/PERSONAL_CONTEXT.md), [Daily Planning](../features/DAILY_PLANNING.md) and [Natural Interaction](../features/NATURAL_INTERACTION.md).
 
 ## 1. Ownership
 

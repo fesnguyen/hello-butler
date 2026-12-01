@@ -4,11 +4,6 @@
 
 Reflect on the actual day, encourage the user and preview known tomorrow commitments near their applicable sleep time. Generate fresh content at eligible execution. [Daily Events](05_DAILY_EVENT_MANAGEMENT.md) owns activity outcomes, [Execution](08_EVENT_EXECUTION.md) owns delivery, and [Planning](07_AUTOMATIC_DAILY_PLANNING.md) proceeds independently.
 
-## V1 behavior assessment
-
-- V1 `EveningPreparationService.prepare` gathers current info, composes Good Night Summary, and calls next-day planning in the same operation. Keep the focus on pertinent current outcomes and known context. V2 separates their lifecycles and generates Evening Summary at eligible execution. [V1 planning/evening.py](../../../backend/app/application/planning/evening.py) · [V1 scheduler.py](../../../backend/app/application/planning/scheduler.py)
-- Keep a readable summary detail and shared spoken delivery/preferences. V1's bundled opening is a behavior reference. It does not establish a V2 sequence or timing policy. [V1 BriefContentDialog](../../../client/app/src/main/java/com/hellobutler/app/ui/main/EventComponents.kt) · [V1 AudioWorkflow.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/audio/AudioWorkflow.kt)
-
 ## Detailed UI design
 
 Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
@@ -65,6 +60,8 @@ During eligible generation, show **Preparing summary…** at the event position.
 Compute effective timing from applicable sleeping context. Use **Completed**, **Not completed**, and **Unknown** faithfully, and treat cancellation separately. No inference from schedule or successful delivery. Include meaningful observations, considerate encouragement, bedtime guidance and known relevant tomorrow commitments. Avoid mechanically reciting the whole day. Do not auto-reschedule unfinished work from summary alone. Latest accepted explicit corrections matter when generating fresh content. Evening Summary is non-achievable, requires connectivity for fresh generation, and does not gate the nightly plan.
 
 ## Execution flows
+
+Generate fresh eligible summary content through [LangGraph Butler Processing](../workflows/BUTLER_PROCESSING.md). Text remains available if approved remote speech fails.
 
 At a current eligible trigger → claim execution → read applicable authenticated account and known outcomes at execution time → compose text → check current scope, revision and eligibility before delivery → publish canonical content and optional sound → record what actually happened. Offline or out-of-policy return publishes no fabricated personalized content. A timely generic fallback has its own actual output result.
 
