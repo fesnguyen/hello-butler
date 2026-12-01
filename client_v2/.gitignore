@@ -1,6 +1,0 @@
-!/gradle/
-/gradle/*
-!/gradle/wrapper/
-*.jks
-*.keystore
-.kotlin/
