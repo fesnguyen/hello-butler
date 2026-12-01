@@ -45,6 +45,7 @@ class SessionManager internal constructor(
 
     private data class Owner(val generation: String, val accountId: String?)
     private var owner = Owner(UUID.randomUUID().toString(), null)
+    internal var onAccountCleared: (() -> Unit)? = null
     private var accessToken: String? = null
     private var refreshInFlight: Deferred<String>? = null
     private var expiryJob: Job? = null
@@ -143,15 +144,29 @@ class SessionManager internal constructor(
     private suspend fun useProfile(
         request: suspend (authorization: String) -> ProfileResponse,
     ): ProfileResponse {
-        // 1. Capture ownership before any network call, including an offline recovery refresh.
-        val original = owner
-        if (_state.value !is AppState.Active) throw CancellationException("Account session ended")
+        val active = state.value as? AppState.Active
+            ?: throw CancellationException("Account session ended")
+        val profile = authenticated(active, request)
+        check(profile.id == active.profile.id) { "Profile account mismatch" }
+        publishProfile(profile)
+        return profile
+    }
+
+    /** Reject local operations after sign-out or when a newer sign-in owns the screen. */
+    internal fun requireActive(active: AppState.Active) =
+        requireOwner(Owner(active.generation, active.profile.id))
+
+    /** Share credential rotation and validate ownership of account API results. */
+    internal suspend fun <T> authenticated(
+        active: AppState.Active,
+        request: suspend (String) -> T,
+    ): T {
+        val original = Owner(active.generation, active.profile.id)
+        requireOwner(original)
         try {
             val token = accessToken ?: refresh(original, rejectedToken = null)
             requireOwner(original)
-
-            // 2. Another caller may have rotated the rejected credential already.
-            val profile = try {
+            val result = try {
                 request("Bearer $token")
             } catch (error: HttpException) {
                 requireOwner(original)
@@ -160,12 +175,8 @@ class SessionManager internal constructor(
                 requireOwner(original)
                 request("Bearer $replacement")
             }
-
-            // 3. A slow read may arrive after a newer accepted write for this same account.
             requireOwner(original)
-            check(profile.id == original.accountId) { "Profile account mismatch" }
-            publishProfile(profile)
-            return profile
+            return result
         } catch (error: Exception) {
             requireOwner(original)
             throw error
@@ -262,20 +273,38 @@ class SessionManager internal constructor(
         }
     }
 
+    /** Find cleanup still owed when Android stops the process during sign-out. */
+    internal fun retiredAccounts(): Set<String> =
+        securePreferences.getString(KEY_RETIRED_ACCOUNTS, null).orEmpty()
+            .split(',').filter { it.isNotEmpty() }.toSet()
+
+    /** Clear the sign-out marker after Room and private recordings have been removed. */
+    internal fun cleanupFinished(account: String) {
+        securePreferences.edit()
+            .putString(KEY_RETIRED_ACCOUNTS, (retiredAccounts() - account).joinToString(","))
+            .apply()
+    }
+
     /** Invalidate prior operations before removing credentials and the cached profile. */
     private fun clearSession() {
+        val previousAccount = owner.accountId
         owner = Owner(UUID.randomUUID().toString(), null)
         accessToken = null
         refreshInFlight = null
         expiryJob?.cancel()
         expiryJob = null
         securePreferences.edit()
+            .putString(
+                KEY_RETIRED_ACCOUNTS,
+                (retiredAccounts() + listOfNotNull(previousAccount)).joinToString(","),
+            )
             .remove(KEY_REFRESH_TOKEN)
             .remove(KEY_ACCOUNT_ID)
             .remove(KEY_REFRESH_EXPIRY)
             .remove(KEY_PROFILE)
             .apply()
         _state.value = AppState.SignedOut
+        if (previousAccount != null) onAccountCleared?.invoke()
     }
 
     /** Cancel late operations before they can inspect or mutate a different session. */
@@ -301,6 +330,7 @@ class SessionManager internal constructor(
         const val TAG = "ButlerSession"
         const val KEY_REFRESH_TOKEN = "refresh_token"
         const val KEY_ACCOUNT_ID = "account_id"
+        const val KEY_RETIRED_ACCOUNTS = "retired_accounts"
         const val KEY_REFRESH_EXPIRY = "refresh_expires_at"
         const val KEY_PROFILE = "profile"
     }

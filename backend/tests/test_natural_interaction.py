@@ -214,3 +214,102 @@ async def test_audio_persists_transcript_and_plain_answer_in_one_attempt(client)
         "What do you know about me?",
         "We have not saved anything yet.",
     ]
+
+
+@pytest.mark.asyncio
+async def test_recent_context_uses_only_the_newest_account_messages_in_order(client):
+    """Keep expired and other-account messages out of the prompt while retaining history."""
+    from datetime import UTC, datetime, timedelta
+
+    headers = bearer(await register(client))
+    foreign = bearer(await register(client))
+    base = "/account/interactions"
+
+    async def submit(text, owner=headers, at=None):
+        request_id = uuid4()
+        response = await client.put(
+            f"{base}/{request_id}",
+            headers=owner,
+            data={"text": text, "timezone": "Asia/Bangkok", **({"submitted_at": at} if at else {})},
+        )
+        assert response.status_code == 200
+        return request_id
+
+    anchor = datetime.now(UTC)
+    old = await submit("Old but still in history", at=(anchor - timedelta(hours=2)).isoformat())
+    await client.post(f"{base}/{old}/cancel", headers=headers)
+    other = await submit("Another account", owner=foreign)
+    await client.post(f"{base}/{other}/cancel", headers=foreign)
+    for phrase in ("First recent", "Second recent", "Third recent"):
+        await submit(phrase)
+    current = await submit("Current text stays separate")
+    state = await next_attempt(database)
+    assert state and state["request_id"] == current
+
+    async def decide(context, _audio):
+        recent = context.payload["recent_conversation"]
+        assert [entry["text"] for entry in recent] == ["Second recent", "Third recent"]
+        assert context.payload["current_input"]["text"] == "Current text stays separate"
+        return parse_decision('{"proposals":[],"response":"Understood."}')
+
+    limited = settings.model_copy(update={"butler_history_limit": 2})
+    await interaction_graph(database, limited, decide).ainvoke(state)
+    conversation = await client.get("/account/conversation", headers=headers)
+    assert [entry["text"] for entry in conversation.json()] == [
+        "Old but still in history",
+        "First recent",
+        "Second recent",
+        "Third recent",
+        "Current text stays separate",
+        "Understood.",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_failed_attempt_retries_without_duplicating_canonical_text(client):
+    """Exercise the worker's durable failure state and the same-ID retry contract."""
+    import asyncio
+
+    from app.butler_processing import process_interactions
+
+    headers = bearer(await register(client))
+    path = f"/account/interactions/{uuid4()}"
+    original = {"text": "  What do you know about me?  ", "timezone": "UTC"}
+    submit = await client.put(path, headers=headers, data=original)
+    assert submit.json()["status"] == "accepted"
+    calls = 0
+
+    async def decide(_context, _audio):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("Simulated transport failure")
+        return parse_decision('{"proposals":[],"response":"You have no saved context."}')
+
+    async def wait_for_status(expected):
+        async with asyncio.timeout(8):
+            while True:
+                result = (await client.get(path, headers=headers)).json()
+                if result["status"] == expected:
+                    return result
+                await asyncio.sleep(0.05)
+
+    worker = asyncio.create_task(process_interactions(database, settings, decide))
+    try:
+        failed = await wait_for_status("failed")
+        assert failed["attempt"] == 1
+        assert len(failed["messages"]) == 1
+        retry = await client.post(path + "/retry", headers=headers, data={"expected_attempt": 1})
+        assert retry.json()["status"] == "accepted"
+        resolved = await wait_for_status("resolved")
+        assert calls == 2
+        assert resolved["attempt"] == 2
+        assert [message["text"] for message in resolved["messages"]] == [
+            original["text"],
+            "You have no saved context.",
+        ]
+        replay = await client.post(path + "/retry", headers=headers, data={"expected_attempt": 1})
+        assert replay.json() == resolved
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)

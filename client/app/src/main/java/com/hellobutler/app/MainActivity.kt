@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,18 +33,20 @@ class MainActivity : ComponentActivity() {
     /** Reuse the process session when Android recreates this activity. */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val session = (application as HelloButlerApplication).session
+        val butlerApp = application as HelloButlerApplication
+        val session = butlerApp.session
         val googleSignIn = GoogleSignInManager(this)
         enableEdgeToEdge()
         setContent {
             HelloButlerTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Cream) {
                     val state by session.state.collectAsState()
+                    val cleaning by butlerApp.cleaning.collectAsState()
                     Surface(
                         modifier = Modifier.safeDrawingPadding(),
                         color = Cream,
                     ) {
-                        when (val current = state) {
+                        when (val current = if (cleaning) AppState.Restoring else state) {
                             AppState.Restoring -> RestoringScreen()
                             AppState.RestoreUnavailable -> RestoreUnavailableScreen(
                                 onRetry = session::reconnect,
@@ -55,16 +58,23 @@ class MainActivity : ComponentActivity() {
                                 authenticating = current == AppState.Authenticating,
                             )
                             is AppState.Active -> key(current.generation) {
-                                var showSettings by rememberSaveable { mutableStateOf(false) }
-                                if (showSettings) {
-                                    SettingsScreen(session, current.profile) { showSettings = false }
-                                } else {
-                                    HomeScreen(
-                                        profile = current.profile,
-                                        offline = current.offline,
-                                        onSettings = { showSettings = true },
-                                        onRetry = session::reconnect,
+                                var page by rememberSaveable { mutableStateOf("conversation") }
+                                val savedPages = rememberSaveableStateHolder()
+                                when (page) {
+                                    "context", "preferences" -> PersonalContextScreen(
+                                        butlerApp.butler, current, page == "preferences",
+                                        onBack = { page = "settings" },
                                     )
+                                    "settings" -> SettingsScreen(
+                                        session, current.profile,
+                                        onContext = { preferences -> page = if (preferences) "preferences" else "context" },
+                                        onBack = { page = "conversation" },
+                                    )
+                                    else -> savedPages.SaveableStateProvider("conversation") {
+                                        ConversationScreen(
+                                            butlerApp.butler, current, onSettings = { page = "settings" },
+                                        )
+                                    }
                                 }
                             }
                         }

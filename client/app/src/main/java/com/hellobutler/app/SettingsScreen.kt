@@ -41,7 +41,12 @@ import java.io.IOException
 
 /** Edit only the display name, reconciling newer server versions before a deliberate save. */
 @Composable
-internal fun SettingsScreen(session: SessionManager, profile: ProfileResponse, onBack: () -> Unit) {
+internal fun SettingsScreen(
+    session: SessionManager,
+    profile: ProfileResponse,
+    onContext: (Boolean) -> Unit,
+    onBack: () -> Unit,
+) {
     var draft by rememberSaveable { mutableStateOf(profile.displayName.orEmpty()) }
     var baseName by rememberSaveable { mutableStateOf(profile.displayName.orEmpty()) }
     var baseVersion by rememberSaveable { mutableStateOf(profile.profileVersion) }
@@ -195,6 +200,12 @@ internal fun SettingsScreen(session: SessionManager, profile: ProfileResponse, o
                 colors = ButtonDefaults.buttonColors(containerColor = Forest),
             ) {
                 Text(if (saving) "Saving…" else "Save")
+            }
+            TextButton(onClick = { onContext(false) }, enabled = !changed && !saving, modifier = Modifier.fillMaxWidth()) {
+                Text("Personal Context")
+            }
+            TextButton(onClick = { onContext(true) }, enabled = !changed && !saving, modifier = Modifier.fillMaxWidth()) {
+                Text("Preferences")
             }
             TextButton(
                 onClick = { signOutConfirmation = true },
