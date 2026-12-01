@@ -4,11 +4,6 @@
 
 Prepare the user's next local day automatically during the night and maintain only affected portions after changes. Recover useful remaining events after failure. Own plan orchestration and accepted occurrence relationships. [Personal Context](03_PERSONAL_CONTEXT.md) owns applicability, [Daily Events](05_DAILY_EVENT_MANAGEMENT.md) owns direct edits, and [Morning Brief](09_MORNING_BRIEF.md) owns personalized briefing content and presentation.
 
-## V1 behavior assessment
-
-- V1's `prepare` loads inputs, normalizes the proposed schedule, generates the Morning Brief in a separate call, then persists the schedule and briefing together. Keep the use of existing events and applicable context, the separation of normalization and persistence, and targeted recovery. [V1 planning/service.py](../../../backend/app/application/planning/service.py)
-- V1 exposes client nightly synchronization and a manual `recreateTodayPlan` action. V2 starts scheduled preparation on the backend independently of the device and removes the manual generate/recreate affordance. [V1 NightlyPlanSync.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/NightlyPlanSync.kt) · [V1 MainViewModel.kt](../../../client/app/src/main/java/com/hellobutler/app/ui/main/MainViewModel.kt)
-
 ## Detailed UI design
 
 Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
@@ -50,6 +45,8 @@ If data refresh fails, replace this status with **Could not refresh · Retry** a
 Use target local date, workdays/days off, routines, wake/sleep habits, hobbies, commitments, exceptions, prior source identities and explicit user changes. Keep the normal horizon to the upcoming day and prepare before waking when possible. Prefer planning and personalized Morning Brief in one processing call. Leave gaps when appropriate. Resolve flexible conflicts only within delegated authority and preserve fixed known commitments. Work sessions may split at the actual lunch break and remain independent if routine warrants it. Reconcile material edits without restaging the entire plan. Preserve cancellations, historic outcomes and explicit occurrence overrides through retries. Respect optional duration.
 
 ## Execution flows
+
+Use [LangGraph Butler Processing](../workflows/BUTLER_PROCESSING.md) for the planning proposal and Morning Brief content, with independent refresh when the accepted plan changes.
 
 1. Backend detects eligibility for upcoming local day and checks idempotent preparation identity.
 2. Gather applicable context, plan snapshot and relevant independent commitments, including revisions and exclusions.

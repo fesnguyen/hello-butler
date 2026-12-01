@@ -4,7 +4,7 @@
 
 Prepare and carry out scheduled Butler responsibilities through a common execution flow. Event requirements determine behavior; event types do not require separate execution engines.
 
-Related requirements: ../features/DAILY_PLANNING.md, ../features/MORNING_BRIEF.md, ../features/EVENING_SUMMARY.md.
+See [Daily Planning](../features/DAILY_PLANNING.md), [Morning Brief](../features/MORNING_BRIEF.md) and [Evening Summary](../features/EVENING_SUMMARY.md).
 
 ## 1. Preparation
 
@@ -48,7 +48,7 @@ Viewing Morning Brief text does not start playback. Explicit replay of supported
 
 ## 5. Technical Design boundaries
 
-Define execution identity, eligibility windows, concurrency, interruption handling, scheduling, local resource preparation, audio and notification capabilities, sequence configuration and outcome persistence. Use suitable existing behavior as reference; V2 implementation is fresh.
+Define execution identity, eligibility windows, concurrency, interruption handling, scheduling, local resource preparation, audio and notification capabilities, sequence configuration and outcome persistence.
 
 ## Achievement confirmation
 

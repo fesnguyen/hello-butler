@@ -12,7 +12,7 @@ Orders and conversations are not separate interaction modes.
 
 Butler can answer ordinary questions without requiring a change to personal context or Daily Events.
 
-Responses always have text; optional speech follows delivery settings.
+Butler’s conversational responses and questions are text only. Talk accepts voice and displays a faithful transcription in the same conversation.
 
 ## 2. Understanding Intentions
 

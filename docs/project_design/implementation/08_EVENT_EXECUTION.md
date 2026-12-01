@@ -4,11 +4,6 @@
 
 Deliver eligible reminders, completion prompts and briefing assistance through one event execution flow. Schedule independently of audio readiness. Record actual delivery outcomes. Depends on [Daily Events](05_DAILY_EVENT_MANAGEMENT.md) for event truth, [Settings](02_USER_SETTINGS.md) for speech preferences, and [Morning Brief](09_MORNING_BRIEF.md)/[Evening Summary](10_EVENING_SUMMARY.md) for content rules.
 
-## V1 behavior assessment
-
-- Retain scheduling, alarm version/trigger checks and the deferred Listen fallback. V1 `DailyEventAlarmReceiver.onReceive` checks the alarm against current state and `DailyEventExecutionWorker.doWork` offers deferred playback. Replace V1 speech-oriented event completion with independently recorded delivery outcomes and explicit achievement. [V1 DailyEventScheduler.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/DailyEventScheduler.kt) · [V1 DailyEventExecution.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/DailyEventExecution.kt)
-- Retain preparation in the background and one audible owner, focus handling and routing. V1 normal playback uses Assistant attributes and private playback uses voice communication. Validate platform routing on physical devices. [V1 DailyEventAudioWorker.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/DailyEventAudioWorker.kt) · [V1 AudioResourcePlayer.kt](../../../client/app/src/main/java/com/hellobutler/app/execution/audio/AudioResourcePlayer.kt) · [V1 audio trace](../../project_source_of_truth/client/AUDIO_FLOW_TRACE.md)
-
 ## Detailed UI design
 
 Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
@@ -92,13 +87,21 @@ flowchart TD
 
 Special-event content and any safe fallback depend on the associated feature. A failed claim ends a duplicate attempt before side effects.
 
+### Android playback and scheduling
+
+Use one audible playback owner. Request audio focus with `USAGE_ASSISTANT` for normal Butler speech, apply device-local playback gain, and stop on cancellation or focus loss. Recheck account, phase and content before playback and between sequence segments. Release focus, close media handles and clean up stale resources on every exit. Use a media playback foreground service when required and start it only when platform eligibility allows; use an eligible notification or user-initiated action when automatic playback is blocked. See [Android audio focus](https://developer.android.com/media/optimize/audio-focus) and [foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types).
+
+Schedule future phases even when audio is pending. Prepare background resources in durable account-scoped storage, publish readiness only after content, policy and integrity checks, and reuse assets with the same valid content/sequence revision. A reschedule retires obsolete triggers. Content changes, cancellation or logout invalidate resources that no longer match. Prepared resources can play offline. Personalized speech is generated remotely for eligible briefing content after its provider policy is approved. Approved assets can cover deterministic reminder speech where applicable. If no eligible asset exists, show a timely notification when possible. Any additional dynamic reminder narration requires an approved source and scope.
+
+Use exact alarms only for eligible time-sensitive delivery and account for Android’s special access checks. On boot, time or timezone changes and relevant access changes, rebuild only future eligible schedules from accepted local state, validate generation and trigger revisions, and preserve claims and outcomes. Do not restart interrupted audio automatically. See [Android alarm scheduling](https://developer.android.com/develop/background-work/services/alarms/schedule).
+
 ## Information and state requirements
 
 Event/phase/trigger identifiers and revision, effective content identity, prepared file readiness/integrity, delivery status and modality results (pending, delivered, partial, failed, skipped), optional session and sequence checkpoint, same logical notification identity. Actual user achievement remains an event field. Device-local execution state synchronizes aggregate outcomes as required.
 
 ## Edge cases and recovery
 
-When exact-alarm access is unavailable, use only approved best-effort mechanisms and show relevant permission status without promising exact delivery. If notifications are blocked, keep applicable in-app text/controls and record the inaccessible modality. If the app is killed after claiming work and audible delivery is ambiguous, do not restart the same audible segment. Retain future eligible timers and safe pending continuations under approved policy. Change/cancel/delete removes old timers, withdrawn notifications and incompatible prepared audio. Timing-only edits reuse audio only when still valid for current text. V1 also has bounded online recovery and native offline speech fallback. Their V2 scope requires policy approval, and neither can enqueue late automatic audio. After reboot or permission restoration reconcile future work. An expired phase can advance local presentation without emitting an expired alert. Stale completion action checks event identity, account, and phase eligibility. Durationless completion requires approval before scheduling it.
+When exact-alarm access is unavailable, use only approved best-effort mechanisms and show relevant permission status without promising exact delivery. If notifications are blocked, keep applicable in-app text/controls and record the inaccessible modality. If the app is killed after claiming work and audible delivery is ambiguous, do not restart the same audible segment. Retain future eligible timers and safe pending continuations under approved policy. Change/cancel/delete removes old timers, withdrawn notifications and incompatible prepared audio. Timing-only edits reuse audio only when still valid for current text. After reboot or permission restoration reconcile future work. An expired phase can advance local presentation without emitting an expired alert. Stale completion action checks event identity, account, and phase eligibility. Durationless completion requires approval before scheduling it.
 
 ## Acceptance scenarios
 

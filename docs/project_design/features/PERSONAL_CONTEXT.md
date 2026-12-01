@@ -73,7 +73,7 @@ Generating a Daily Event from personal context does not itself make that context
 
 Removing expired context must not unintentionally remove historical Daily Events.
 
-Time-bound context that remains applicable beyond today is presented as Upcoming Events according to `DAILY_PLANNING.md`.
+Time-bound context that remains applicable beyond today is presented as Upcoming Events according to [Daily Planning](DAILY_PLANNING.md#7-upcoming-events).
 
 ## 5. Context Management
 
@@ -107,4 +107,4 @@ Evaluate changes against already-generated Daily Events. Apply necessary adjustm
 
 ## Interaction and settings integration
 
-Natural interaction learns context progressively, asks only essential missing information and uses known answers. Direct management in User Settings and widget quick notes use the same records without AI. See [Personal Context](../implementation/03_PERSONAL_CONTEXT.md) for management and [User Settings](../implementation/02_USER_SETTINGS.md) for account/profile and delivery preferences. Notes and Preferences use the shared context model.
+Natural interaction learns context progressively, asks only essential missing information and uses known answers. Direct management through User Settings edits the same Personal Context records without AI. See [Personal Context](../implementation/03_PERSONAL_CONTEXT.md) for management and [User Settings](../implementation/02_USER_SETTINGS.md) for account/profile and delivery preferences. Preferences use the shared context model.

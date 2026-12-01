@@ -226,13 +226,13 @@ Preserve fixed commitments when conflicts cannot be resolved; expose the conflic
 Distinguish the user's real-world activity from Butler's execution responsibility.
 
 - Achievable activity status: unknown, completed or not completed. The event lifecycle separately tracks cancellation and deletion. A recorded achievement is correctable.
-- Execution: pending, successful, failed or skipped. An obsolete trigger does not change the current occurrence's outcome.
+- Execution: pending, delivered, partial, failed or skipped. An obsolete trigger does not change the current occurrence's outcome.
 
 A successful reminder does not establish activity completion. Non-achievable special events track delivery outcome only, not user achievement. Ordinary activities without delivery requirements do not need a separate execution record merely to track the passage of time.
 
 ## 10. Reminder and Offline Behavior
 
-Reminders deliver a notification; spoken delivery is optional according to applicable settings. Prepare spoken resources in advance where required. If speech is unavailable, deliver a timely notification when possible. Do not replay expired automatic reminders.
+Deliver reminders through the shared [Event Execution](../implementation/08_EVENT_EXECUTION.md) workflow. Use a timely notification when allowed and optional speech when applicable settings and compatible prepared resources permit. Do not replay expired automatic reminders.
 
 Existing Daily Events remain viewable and directly editable offline. Synchronize changes according to Personal Context data consistency requirements. AI planning requires connectivity to the processing service.
 

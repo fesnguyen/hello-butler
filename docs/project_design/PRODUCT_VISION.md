@@ -171,4 +171,4 @@ Respect their decisions.
 
 Be a butler, not merely a tool.
 
-Give the user a lightweight way to acknowledge and correct achievements. Keep direct event management in Daily Events and let Butler assist through the same conversation. See the [V2 roadmap](implementation/README.md).
+Give the user a lightweight way to acknowledge and correct achievements. Keep direct event management in Daily Events and let Butler assist through the same conversation. See the [implementation roadmap](implementation/README.md).

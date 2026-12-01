@@ -4,11 +4,6 @@
 
 Provide a dedicated surface to view, create, edit, move, cancel, delete and correct Daily Events, plus view or manage context-derived Upcoming commitments. [Event Execution](08_EVENT_EXECUTION.md) owns reminders and completion prompt delivery. [Conversation](04_NATURAL_INTERACTION.md) renders event projections and quick confirmation. [Task Fulfillment](06_BUTLER_TASK_FULFILLMENT.md) handles natural requests for the same operations.
 
-## V1 behavior assessment
-
-- Keep the compact time/title/description hierarchy, labeled status, Configure affordance, event dialog and brief text entry. V1 applies the same planned/completed/skipped controls even to special events. V2 exposes achievement only on achievable records, and keeps cancellation and delivery separate. [V1 DailyEventCard and EventDetailDialog](../../../client/app/src/main/java/com/hellobutler/app/ui/main/EventComponents.kt)
-- Keep the Upcoming section and the V1 “This one”/“Entire series” scope selector. Retire the V1 Recreate plan action. [V1 UpcomingEventDialog](../../../client/app/src/main/java/com/hellobutler/app/ui/main/EventComponents.kt) · [V1 MainViewModel](../../../client/app/src/main/java/com/hellobutler/app/ui/main/MainViewModel.kt) · [V1 Upcoming derivation](../../../backend/app/application/upcoming.py)
-
 ## Detailed UI design
 
 Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
