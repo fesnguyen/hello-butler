@@ -111,11 +111,12 @@ interface BackendApi {
 internal val backendJson = Json { ignoreUnknownKeys = true }
 
 /** Reuse the same HTTP connection pool and JSON configuration across app features. */
-internal val backendApi: BackendApi by lazy {
+internal val backendRetrofit: Retrofit by lazy {
     Retrofit.Builder()
         .baseUrl(BuildConfig.BACKEND_BASE_URL)
         .client(OkHttpClient())
         .addConverterFactory(backendJson.asConverterFactory("application/json".toMediaType()))
         .build()
-        .create(BackendApi::class.java)
 }
+
+internal val backendApi: BackendApi by lazy { backendRetrofit.create(BackendApi::class.java) }

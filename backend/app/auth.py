@@ -179,6 +179,7 @@ AuthSession = Annotated[AsyncSession, Depends(get_session)]
 
 
 async def resolve_bearer_account(
+    request: Request,
     session: AuthSession,
     settings: AuthSettings,
     authorization: Annotated[str | None, Header()] = None,
@@ -223,6 +224,7 @@ async def resolve_bearer_account(
     )
     if account is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session")
+    request.state.session_family_id = family_id
     return account
 
 

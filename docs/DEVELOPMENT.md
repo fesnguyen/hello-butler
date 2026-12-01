@@ -56,9 +56,29 @@ Google sign-in remains optional locally. Set `GOOGLE_OAUTH_CLIENT_ID` only to th
 configured Web OAuth client audience, and pass the same value to Android as
 `GOOGLE_SERVER_CLIENT_ID`. Email registration and sign-in do not require Google configuration.
 
-Run auth integration tests against a disposable PostgreSQL instance using the `hello_butler_test` role on a dedicated loopback port other than 5433. Migrate the test database first. Set `HELLO_BUTLER_AUTH_TEST_POSTGRES_PORT` to that same port in its isolated env file, then run `uv run --locked --env-file <test-env-file> pytest` from `backend/`.
+Run backend integration tests against a disposable PostgreSQL instance using the `hello_butler_test` role on a dedicated loopback port other than 5433. Migrate the test database first. Set `HELLO_BUTLER_AUTH_TEST_POSTGRES_PORT` to that same port in its isolated env file, then run `uv run --locked --env-file <test-env-file> pytest` from `backend/`.
 
 Use `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` from `backend/`. Run the slice’s configured automated checks and relevant device scenarios. Commit the lockfile with intentional dependency changes. Generate an independent development signing secret, for example with `uv run python -c "import secrets; print(secrets.token_urlsafe(32))"` when alone in a private terminal. Save it in the local env file and keep it out of logs, shell transcripts and commits.
+
+## Personal Context and Natural Interaction
+
+Alembic revision `20261201_0004` adds Personal Context, mutation receipts, interaction requests and conversation entries. Existing account and session records are preserved. Settings writes directly through the same revision and applicability validation used for Butler proposals.
+
+All feature endpoints require an account bearer token.
+
+| Endpoint | Use |
+| --- | --- |
+| `GET /account/context` | Retrieve accepted context revisions and deletion markers for device reconciliation. |
+| `PUT /account/context/mutations/{operation_id}` | Apply an add, update or removal. Replaying the same operation ID and body returns its stored outcome. Updates and removals include the expected revision. |
+| `PUT /account/interactions/{request_id}` | Submit one multipart `text` or WAV `audio` value with an IANA `timezone`. Optional `submitted_at` preserves relative dates across offline delay. Optional comma-separated `supersedes` reserves the IDs of earlier uploads still in flight. |
+| `GET /account/interactions/{request_id}` | Read the attempt, status, canonical messages and actual outcomes by their original request identity. |
+| `POST /account/interactions/{request_id}/cancel` | Stop unfinished processing and prevent a late upload for the same ID from being accepted. Return any outcome already committed. |
+| `POST /account/interactions/{request_id}/retry` | Retry a definitive failure with multipart `expected_attempt`. Talk also sends the original WAV. |
+| `GET /account/conversation?before={entry_id}` | Return a chronological page of persistent conversation, independent of the AI history limit. |
+
+Android stores the accepted revision, the submitted operation and the latest follow-up intent separately in Room. An uncertain submission replays its original ID and payload. Only after receipt confirmation can a follow-up target the server's assigned record ID and revision. The conversation and interaction queue also use Room. Network-constrained WorkManager work sends and reconciles records by ID when connectivity returns. An unresolved offline interaction blocks additional input. Talk checks for speech locally before creating an interaction and sends a 16 kHz mono PCM WAV. The API clears raw voice data when the attempt ends. Android keeps failed voice input for explicit retry until the account is signed out.
+
+Butler Processing passes all non-deleted Personal Context to the Context Builder in currently applicable and additional groups. The conversation history limits apply independently. Capacity rejections are reported without omitting records. Independent answers remain available when proposed changes fail. LangGraph uses one OpenAI decision per attempt, including transcription for Talk. Configure `OPENAI_MODEL` for text and `BUTLER_AUDIO_MODEL` for audio input and function calling. The provider places the decision schema in a forced tool call and validates the response locally. The API and Settings still start without an OpenAI key. Interaction attempts without a configured credential or model fail with a retryable message.
 
 ## VS Code debugging
 

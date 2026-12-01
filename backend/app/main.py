@@ -1,6 +1,7 @@
 """FastAPI application entry point for the Hello Butler foundation."""
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI, Request, status
@@ -12,8 +13,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from app.auth import router
+from app.butler_processing import process_interactions
 from app.config import load_settings
 from app.database import Database
+from app.interactions import router as interaction_router
+from app.openai_provider import openai_decider
+from app.personal_context import router as context_router
 
 settings = load_settings()
 database = Database(settings.database_url)
@@ -23,9 +28,13 @@ database = Database(settings.database_url)
 async def lifespan(_app: FastAPI):
     """Manage database resources for the application process."""
 
+    worker = asyncio.create_task(process_interactions(database, settings, openai_decider(settings)))
     try:
         yield
     finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
         await database.close()
 
 
@@ -33,6 +42,8 @@ app = FastAPI(title="Hello Butler", lifespan=lifespan)
 app.state.settings = settings
 app.state.database = database
 app.include_router(router)
+app.include_router(context_router)
+app.include_router(interaction_router)
 
 
 @app.exception_handler(RequestValidationError)
