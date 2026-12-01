@@ -125,6 +125,18 @@ Consider relevant failure scenarios, including invalid input, cancellation, retr
 
 Do not introduce reliability mechanisms beyond actual product requirements.
 
+### Debuggability and observability
+
+Treat diagnostic coverage as part of implementation completeness. Apply the three pillars proportionately to each business workflow:
+
+- **Logs:** Record meaningful entry points, phases, decisions, state transitions and outcomes. Distinguish expected rejection, recoverable failure and unexpected errors. Include actionable, sanitized causes and failure locations; never silently swallow unexpected exceptions.
+- **Metrics:** Measure meaningful operation durations, retry and outcome counts, and external resource usage (including AI token usage when available). Use monotonic clocks for elapsed time and bounded-cardinality dimensions.
+- **Traces:** Correlate work across client, API, background processing and persistence using existing business identifiers and attempt numbers. Use a request correlation ID where no business identity exists. Do not treat correlation logs as full distributed tracing.
+
+Log at the boundary that owns the outcome; avoid duplicate exceptions, polling noise and routine UI recomposition logs. Make missing configuration and dependency failures visible early without changing optional capability semantics. Keep user-facing errors safe and understandable.
+
+Never log credentials, tokens, private context, conversation bodies, raw audio, full AI payloads or unsanitized provider/database errors. Use native logging and lightweight measurements before adding infrastructure. See [development diagnostics](docs/DEVELOPMENT.md#observability-and-debugging) for conventions and verification.
+
 ## 8. Testing
 
 During early development and rebuilding:
@@ -158,5 +170,6 @@ Before completing a task, confirm:
 - No unnecessary complexity has been introduced.
 - Relevant documentation is accurate.
 - Core behavior has been verified.
+- Relevant workflows have safe, actionable diagnostics and meaningful correlation.
 
 Report changes, significant decisions, deviations, verification results and remaining limitations.

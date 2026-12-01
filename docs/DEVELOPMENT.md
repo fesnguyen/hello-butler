@@ -103,3 +103,38 @@ The [emulator’s host-loopback alias](https://developer.android.com/studio/run/
 ## Firebase and live AI verification
 
 For push verification, register the actual app ID in a dedicated Firebase project, populate all four client properties, and configure the backend project and privately stored service credential for the same project. Verify device token registration, a push hint and successful sync while the test device is signed in. Then disable push temporarily and verify synchronization works through reconnect or launch. Use isolated provider projects in development. Verify both ordinary text and voice input with authorized test data and confirm the app displays the actual response.
+
+## Observability and debugging
+
+The engineering requirements in [AGENTS.md](../AGENTS.md#debuggability-and-observability) apply to every implemented workflow. The following is the implementation target; do not assume every diagnostic is already available. Keep the guide synchronized with actual implementation.
+
+### Three pillars
+
+| Pillar | Development baseline |
+|---|---|
+| Logs | Python standard logging and Android Logcat; consistent event names, severity, component, phase, outcome and safe reason codes. |
+| Metrics | Monotonic elapsed time in milliseconds, operation outcomes, retry counts and provider usage when available. Initially emit measurements in diagnostic logs; no metrics collector is required. |
+| Traces | Reuse interaction request IDs, context operation IDs and attempt numbers across asynchronous boundaries. Correlate other HTTP requests with validated or generated request IDs. This is lightweight correlation, not full span tracing. |
+
+Use DEBUG for internal decisions and counts, INFO for meaningful lifecycle outcomes, WARNING for recoverable failures or degraded capabilities, and ERROR for unexpected or terminal system failures. Configure backend LOG_LEVEL (target: DEBUG in development, INFO otherwise) and restrict verbose Android diagnostics to debug builds. Preserve useful warnings and errors without exposing private data in release builds.
+
+### Coverage
+
+- Startup and readiness: report environment, database/schema readiness, enabled capabilities, model names and credential presence only. Missing optional AI configuration must not prevent unrelated features from working. Configuration presence does not prove provider connectivity.
+- Authentication and settings: report validation, session transitions, refresh outcomes, revocation, conflicts and account cleanup without identity or credential contents.
+- HTTP and persistence: report route templates, status, duration, transport and transaction failures; avoid raw URLs, bodies, SQL parameters and routine polling noise.
+- Personal Context and synchronization: report operation identity, revisions, submission/replay, conflict, retry and reconciliation outcomes.
+- Natural Interaction: report input eligibility, request acceptance, queue/attempt transitions, context counts, provider invocation and validation, mutation outcomes, cancellation and final reconciliation. Record model, safe provider status/code/request ID, elapsed time and token counts when returned.
+- Apply the same conventions to future planning, event execution, reminders, audio preparation, playback and other implemented components.
+
+Use safe, allowlisted diagnostic fields and stable reason codes. Unexpected failures need exception type, failure phase and actionable cause; development stack locations may be recorded without locals or unsafe exception messages. Do not dump raw exceptions from provider, database or HTTP libraries. Never log secrets, personal data, raw audio or AI prompts/responses. Keep diagnostics independent of business outcomes.
+
+### Troubleshooting and verification
+
+1. Confirm the intended environment and inspect startup diagnostics. Check /health and /ready; use Alembic current and heads to investigate schema mismatch without deleting data.
+2. Inspect the backend terminal and Android Studio Logcat (or `adb logcat --pid=<app-pid>`). Obtain the process ID with `adb shell pidof <application-id>`.
+3. Follow the same business ID across client persistence, synchronization, API acceptance, worker execution and reconciliation. Identify the last successful phase, failure reason and retry or terminal outcome.
+4. For AI failures distinguish missing configuration, authentication, model availability, rate limits, transport/timeouts, capacity and invalid output. Never print the API key or payload to diagnose these.
+5. Verify successful and failed scenarios, offline recovery, cancellation and retry where applicable. Check that diagnostics correlate correctly, measurements have units, and sensitive sentinel values do not appear in logs. Report actual test results and unverified paths.
+
+Defer centralized collection, OpenTelemetry, dashboards and alerting until operational needs justify them. Do not add a logging database, new service or dependency solely for this baseline.
