@@ -29,7 +29,9 @@ Each stage must deliver verified behavior through its real entry points before i
 
 ## Open product decisions
 
-Every recommendation below is a proposal. Approval is required at the named gate. Earlier work proceeds when it does not depend on that decision.
+Recorded decisions: on 2026-12-01 product approved the Daily Event rows below with these resolutions. Event blocks show immediately after creation. Order uses scheduled start with a deterministic tie-breaker. Manual correction is always available; automatic achievement after a known end belongs to the next milestone. Existing events cannot change achievement classification. Cross-midnight events are rejected. Reminder lead is at least 5 minutes, defaulting to 5 minutes. Pending clarification keeps its existing policy. Details appear in [05](05_DAILY_EVENT_MANAGEMENT.md#business-rules).
+
+Every remaining recommendation below is still a proposal. Approval is required at the named gate. Earlier work proceeds when it does not depend on that decision.
 
 | Decision · affected specs | Established requirement | Alternatives and consequences | Recommendation for review | Approval gate |
 |---|---|---|---|---|

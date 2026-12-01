@@ -1,6 +1,6 @@
 """Account and session persistence models."""
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from uuid import UUID
 
 from sqlalchemy import (
@@ -153,3 +153,29 @@ class ConversationEntry(Base):
     author: Mapped[str] = mapped_column(String(8))
     text: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class DailyEvent(Base):
+    """Persist an authoritative daily occurrence; deleted rows keep identity as tombstones."""
+
+    __tablename__ = "daily_events"
+    __table_args__ = (Index("ix_daily_events_day", "account_id", "local_date"),)
+
+    account_id: Mapped[UUID] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    revision: Mapped[int]
+    lifecycle: Mapped[str] = mapped_column(String(16))
+    title: Mapped[str | None] = mapped_column(String(120))
+    description: Mapped[str | None] = mapped_column(String(2000))
+    local_date: Mapped[date]
+    start_time: Mapped[time | None]
+    end_time: Mapped[time | None]
+    precision: Mapped[str | None] = mapped_column(String(16))
+    flexibility: Mapped[str | None] = mapped_column(String(16))
+    classification: Mapped[str | None] = mapped_column(String(16))
+    achievement: Mapped[str | None] = mapped_column(String(16))
+    reminder_lead_minutes: Mapped[int | None]
+    source_context_id: Mapped[UUID | None]
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

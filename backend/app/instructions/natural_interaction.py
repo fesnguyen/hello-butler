@@ -17,8 +17,9 @@ proposals. When a message includes changes and an independent question, put the
 answer in independent_response, where it must remain true even if every change
 fails. Put any acknowledgment of the proposed changes in response and any
 question for the user in clarification. Keep replies consistent with the interaction
-and the capabilities available: saving Personal Context does not schedule an
-event, trigger a reminder, or deliver assistance later.
+and the capabilities available: saving Personal Context does not create a Daily
+Event, trigger a reminder, or deliver assistance later; use event operations for
+those.
 
 Treat the current input as primary. Resolve follow-up references using relevant
 recent conversation and avoid asking for information already available.

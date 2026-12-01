@@ -81,6 +81,30 @@ Android stores the accepted revision, the submitted operation and the latest fol
 
 Butler Processing passes all non-deleted Personal Context to the Context Builder in currently applicable and additional groups. The conversation history limits apply independently. Capacity rejections are reported without omitting records. Independent answers remain available when proposed changes fail. LangGraph uses one OpenAI decision per attempt, including transcription for Talk. Configure `OPENAI_MODEL` for text and `BUTLER_AUDIO_MODEL` for audio input and function calling. The provider places the decision schema in a forced tool call and validates the response locally. The API and Settings still start without an OpenAI key. Interaction attempts without a configured credential or model fail with a retryable message.
 
+## Daily Events and Butler task fulfillment (backend)
+
+Alembic revision `20261201_0005` adds `daily_events` only; existing account, context and conversation rows are untouched. Migrate with `uv run --env-file ../.env.dev alembic upgrade head`.
+
+| Endpoint | Use |
+| --- | --- |
+| `PUT /account/events/mutations/{operation_id}` | Apply one event operation: `create`, `update` (changes only), `cancel`, `delete`, or `correct_achievement`. Each carries an `expected_revision` except `create`. Replaying the same ID and body returns the stored outcome; reusing an ID for different input returns 409. Direct edits take no prerequisites. |
+| `GET /account/events?day=YYYY-MM-DD` | Timeline for one local date: timed events by start then ID, then Anytime events by title then ID. Cancelled events are included; deleted tombstones are not. |
+| `GET /account/context/upcoming?day=YYYY-MM-DD` | Personal Context commitments that are ongoing or end on or after the date. Derived on read; nothing is copied into a table. |
+
+Rules enforced by `app/daily_events.py`, shared by direct edits and Butler proposals:
+
+- Timing: an end or a duration needs a start; not both; the end must be after the start on the same day. Cross-midnight schedules are rejected.
+- Duration is kept on reschedule. Clearing an end or duration never invents a replacement.
+- Reminders: `reminder_lead_minutes` is null (no reminder) or 5 to 1440 minutes, and requires a start. Zero is rejected. Reminders are stored only; delivery is not implemented.
+- Fixed commitments: a timed event overlapping an active fixed event on the same date is rejected. A fixed event also cannot overlap any other active timed event. Events without both start and end do not occupy time.
+- Achievement: achievable events start `unknown`. Only `correct_achievement` changes it, and only for achievable events. Classification cannot change after creation.
+- Revisions: any update, cancellation, deletion or correction must name the current revision. A mismatch returns `conflict` with the current record and changes nothing.
+- Tombstones: deleting clears content and keeps the ID and revision. Later edits return `not_found`.
+
+Butler: the structured decision gains `event_operations` beside `proposals`. Each operation may set `depends_on` (earlier event operations) and `depends_on_context` (earlier Personal Context proposals). Operations apply in the same locked transaction as Personal Context changes, and the saved interaction result lists each outcome with `kind` (`context` or `event`). The canonical reply is composed from those actual outcomes. The Context Builder adds `daily_events` (today through the next seven days, including cancelled events) and `capabilities`, which marks reminder delivery, scheduled planning, briefings and automatic achievement as unavailable.
+
+Not implemented in this milestone: Android Daily Events screens and offline synchronization, automatic achievement after an end time, reminder delivery, automatic planning, and real-provider behavioral evaluation. The mocked tests in `tests/test_daily_events.py` verify contracts and deterministic application only.
+
 ## VS Code debugging
 
 Open the repository, select `backend\.venv\Scripts\python.exe` and use the Python debugger with module `uvicorn`, working directory `backend/`, arguments `app.main:app --host 127.0.0.1 --port 8001 --env-file ../.env.dev`, and reload disabled so breakpoints run in the debugged process. Shut down any API or local Showcase process already using port 8001, or assign one of them a different port.
@@ -185,7 +209,7 @@ Use the UUID from the backend log, or from Android's persisted request, to match
 
 ### Deferred observability
 
-These are not implemented: voice recorder lifecycle and speech-eligibility logs, context outbox per-record state logs, UI action and validation logs, Talk audio duration metrics, client-observed interaction latency, sanitized stack traces in Android, and any metrics collector, tracing backend or dashboard.
+These are not implemented: Daily Event Android logging and screens, voice recorder lifecycle and speech-eligibility logs, context outbox per-record state logs, UI action and validation logs, Talk audio duration metrics, client-observed interaction latency, sanitized stack traces in Android, and any metrics collector, tracing backend or dashboard.
 
 ### Verification status
 

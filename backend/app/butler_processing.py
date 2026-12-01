@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
 from datetime import datetime, timedelta
 from typing import Literal, NotRequired, TypedDict, cast
 from uuid import UUID
@@ -23,6 +23,13 @@ from app.context_builder import (
     InteractionInput,
     PreparedAIContext,
     build_interaction_context,
+)
+from app.daily_events import (
+    CreateEvent,
+    EventOperation,
+    EventResult,
+    apply_event_operation,
+    events_window,
 )
 from app.database import Database
 from app.interactions import append_message, message_from
@@ -50,6 +57,7 @@ from app.personal_context import (
 )
 
 logger = logging.getLogger(__name__)
+EVENT_WINDOW_DAYS = 7
 
 
 class PhaseFailure(Exception):
@@ -271,6 +279,9 @@ async def prepare(
         records = await load_context(session, account.id)
         applicable, additional = select_context(records, local_now)
         clarification = await latest_clarification(session, row, cutoff)
+        today = local_now.date()
+        window = (today, today + timedelta(days=EVENT_WINDOW_DAYS))
+        events = await events_window(session, account.id, *window)
         context = ButlerContext(
             local_now,
             row.timezone,
@@ -279,6 +290,8 @@ async def prepare(
             tuple(additional),
             history,
             clarification,
+            events=tuple(events),
+            event_window=window,
         )
         prepared = build_interaction_context(
             context,
@@ -401,15 +414,40 @@ async def apply_outcomes(
             ),
         )
 
-        # 3. Report actual outcomes and remove raw voice bytes from the completed request.
+        # 3. Apply Daily Event operations, honoring cross-type prerequisites and independence.
+        event_results: list[EventResult] = []
+        for index, operation in enumerate(decision.event_operations):
+            if operation is None:
+                event_result = EventResult(outcome="invalid", reason="invalid_operation")
+            elif any(
+                dep < 0 or dep >= len(results) or results[dep].outcome != "accepted"
+                for dep in operation.depends_on_context
+            ) or any(
+                dep < 0 or dep >= index or event_results[dep].outcome != "accepted"
+                for dep in operation.depends_on
+            ):
+                event_result = EventResult(outcome="invalid", reason="prerequisite_not_accepted")
+            else:
+                event_result = await apply_event_operation(
+                    session, account, operation, source="butler"
+                )
+            event_results.append(event_result)
+
+        # 4. Report actual outcomes and remove raw voice bytes from the completed request.
         persistence_started = time.perf_counter()
-        response = interaction_reply(decision, results, observed)
+        response = interaction_reply(decision, results, observed, event_results)
         if row.medium == "audio" and decision.transcript is not None:
             await append_message(session, row, "user", decision.transcript, row.input_at)
         await append_message(session, row, "butler", response, now())
         row.status, row.audio, row.lease_until = "resolved", None, None
         row.result = {
-            "outcomes": [result.model_dump(mode="json") for result in results],
+            "outcomes": [
+                {"kind": "context", **result.model_dump(mode="json")} for result in results
+            ]
+            + [
+                {"kind": "event", "operation_index": index, **result.model_dump(mode="json")}
+                for index, result in enumerate(event_results)
+            ],
             "awaiting_clarification": decision.clarification is not None,
         }
         await session.commit()
@@ -429,14 +467,65 @@ async def apply_outcomes(
         return "resolved"
 
 
+EVENT_VERBS = {
+    "create": ("add", "added"),
+    "update": ("update", "updated"),
+    "cancel": ("cancel", "cancelled"),
+    "delete": ("delete", "deleted"),
+    "correct_achievement": ("update the achievement for", "updated the achievement for"),
+}
+EVENT_REASONS = {
+    "revision_mismatch": "its details changed while I was working",
+    "fixed_commitment_conflict": "it conflicts with a fixed commitment",
+    "not_found": "I couldn't find that event",
+    "event_not_active": "it is no longer active",
+    "not_achievable": "it does not track achievement",
+    "start_required": "it needs a start time",
+    "end_not_after_start": "its end must be after its start on the same day",
+    "cross_midnight_not_supported": "events cannot extend past midnight",
+    "end_and_duration_conflict": "it cannot have both an end and a duration",
+    "reminder_requires_start": "reminders need a start time",
+    "reminder_lead_out_of_range": "reminders must be 5 minutes to 24 hours before the start",
+    "prerequisite_not_accepted": "an earlier required change couldn't be made",
+    "invalid_operation": "its details were unclear",
+}
+
+
+def event_reply_parts(
+    operations: Sequence[EventOperation | None], results: Sequence[EventResult]
+) -> list[str]:
+    """Describe each event intention by its actual accepted or rejected outcome."""
+    parts: list[str] = []
+    for operation, result in zip(operations, results, strict=True):
+        if operation is None:
+            parts.append(
+                "I couldn't apply one requested event change because its details were unclear."
+            )
+            continue
+        title = result.event.title if result.event and result.event.title else None
+        if title is None and isinstance(operation, CreateEvent):
+            title = operation.title
+        label = f"“{title}”" if title else "that event"
+        active, past = EVENT_VERBS[operation.operation]
+        if result.outcome == "accepted":
+            parts.append(f"I {past} {label}.")
+            continue
+        reason = EVENT_REASONS.get(result.reason or "", "I couldn't verify the requested details")
+        parts.append(f"I couldn't {active} {label} because {reason}.")
+    return parts
+
+
 def interaction_reply(
     decision: ButlerDecision,
     results: list[ContextMutationResult],
     observed: dict[UUID, ContextRecord],
+    event_results: Sequence[EventResult] = (),
 ) -> str:
     """Compose a reply that keeps independent answers and describes any partial outcome."""
     parts = [decision.independent_response] if decision.independent_response else []
-    if all(result.outcome == "accepted" for result in results):
+    if all(r.outcome == "accepted" for r in results) and all(
+        r.outcome == "accepted" for r in event_results
+    ):
         parts.append(decision.response)
     else:
         for proposal, result in zip(decision.proposals, results, strict=True):
@@ -468,6 +557,9 @@ def interaction_reply(
                 "This occurrence already has an exception": "that date already has an exception",
             }.get(result.reason or "", "I couldn't verify the requested details")
             parts.append(f"I couldn't {verb} {label} because {reason}.")
+        parts.extend(
+            event_reply_parts(decision.event_operations[: len(event_results)], event_results)
+        )
     if decision.clarification:
         parts.append(decision.clarification)
     return " ".join(parts)

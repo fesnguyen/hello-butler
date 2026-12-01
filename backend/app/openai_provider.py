@@ -9,7 +9,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 
 from openai import (
     APIConnectionError,
@@ -23,10 +23,11 @@ from openai import (
     RateLimitError,
 )
 from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 
 from app.config import Settings
 from app.context_builder import PreparedAIContext
+from app.daily_events import EventOperation
 from app.logging_config import diagnostic_fields, provider_code
 from app.personal_context import ContextMutation
 
@@ -69,6 +70,7 @@ class ButlerDecision(BaseModel):
     model_config = ConfigDict(extra="forbid")
     transcript: Reply | None = None
     proposals: list[ContextProposal | None] = Field(max_length=12)
+    event_operations: list[EventOperation | None] = Field(default_factory=list, max_length=12)
     response: Reply = Field(description="Reply used when every proposed change succeeds.")
     independent_response: Reply | None = Field(
         default=None,
@@ -80,8 +82,11 @@ class ButlerDecision(BaseModel):
 DecideInteraction = Callable[[PreparedAIContext, bytes | None], Awaitable[ButlerDecision]]
 
 
+EVENT_OPERATION: TypeAdapter[Any] = TypeAdapter(EventOperation)  # pyright: ignore[reportArgumentType]
+
+
 def parse_decision(arguments: str) -> ButlerDecision:
-    """Record malformed individual proposals without rejecting independent valid ones."""
+    """Record malformed individual operations without rejecting independent valid ones."""
     decoded: object = json.loads(arguments)
     if not isinstance(decoded, dict):
         raise ValueError("Invalid Butler decision")
@@ -97,6 +102,17 @@ def parse_decision(arguments: str) -> ButlerDecision:
                 except ValueError:
                     validated.append(None)
             payload["proposals"] = validated
+    raw_events = payload.get("event_operations")
+    if isinstance(raw_events, list):
+        operations = cast(list[object], raw_events)
+        if len(operations) <= 12:
+            parsed: list[object] = []
+            for value in operations:
+                try:
+                    parsed.append(EVENT_OPERATION.validate_python(value))
+                except ValidationError:
+                    parsed.append(None)
+            payload["event_operations"] = parsed
     return ButlerDecision.model_validate(payload)
 
 

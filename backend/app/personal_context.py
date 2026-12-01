@@ -216,6 +216,19 @@ async def apply_context_mutation(
     return ContextMutationResult(outcome="accepted", record=context_record(row))
 
 
+@router.get("/upcoming")
+async def list_upcoming(
+    day: date, account: CurrentAccount, session: AuthSession
+) -> list[ContextRecord]:
+    """Derive ongoing or future commitments from accepted context; nothing is stored."""
+    records = await load_context(session, account.id)
+    return [
+        record
+        for record in records
+        if record.value and (record.value.end_date is None or record.value.end_date >= day)
+    ]
+
+
 @router.get("")
 async def list_context(account: CurrentAccount, session: AuthSession) -> list[ContextRecord]:
     """Supply the latest snapshot for device reconciliation."""
