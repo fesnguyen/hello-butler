@@ -217,7 +217,16 @@ internal class ButlerRepository(
 
     /** Recompute connectivity after the default network changes. */
     fun updateConnectivity() {
+        val previous = connected.value
         connected.value = online()
+        if (previous != connected.value) {
+            Diagnostics.info(
+                Diagnostics.NETWORK_TAG,
+                "connectivity_transition",
+                "previous_state=${if (previous) "online" else "offline"} " +
+                    "new_state=${if (connected.value) "online" else "offline"}",
+            )
+        }
     }
 
     /** Show a recoverable refresh failure while preserving visible cached data. */
@@ -382,26 +391,38 @@ class ButlerSyncWorker(context: Context, parameters: WorkerParameters) : Corouti
         val started = System.nanoTime()
         val state = app.session.state.value
         if (app.cleaning.value || state == AppState.Restoring || state == AppState.RestoreUnavailable) {
+            Diagnostics.info(Diagnostics.WORK_TAG, "worker_outcome", "outcome=retry reason=session_not_ready")
             return@withContext Result.retry()
         }
-        if (state !is AppState.Active || state.profile.id != account) return@withContext Result.success()
+        if (state !is AppState.Active || state.profile.id != account) {
+            Diagnostics.info(Diagnostics.WORK_TAG, "worker_outcome", "outcome=skipped reason=account_not_active")
+            return@withContext Result.success()
+        }
+        val elapsed = { java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) }
         try {
             if (app.butler.sync(state)) {
-                val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-                Diagnostics.info(Diagnostics.WORK_TAG, "worker_outcome", "duration_ms=$elapsed outcome=succeeded")
+                Diagnostics.info(Diagnostics.WORK_TAG, "worker_outcome", "duration_ms=${elapsed()} outcome=succeeded")
                 Result.success()
             } else {
-                Diagnostics.warning(Diagnostics.WORK_TAG, "worker_outcome", "outcome=retry")
+                Diagnostics.warning(Diagnostics.WORK_TAG, "worker_outcome", "duration_ms=${elapsed()} outcome=retry reason=unfinished_queue")
                 Result.retry()
             }
         } catch (error: java.io.IOException) {
             app.butler.markRefreshFailure(account)
-            Diagnostics.warning(Diagnostics.WORK_TAG, "worker_outcome", "outcome=retry reason=transport exception_type=IOException")
+            Diagnostics.warning(
+                Diagnostics.WORK_TAG,
+                "worker_outcome",
+                "duration_ms=${elapsed()} outcome=retry reason=transport exception_type=${error.javaClass.simpleName}",
+            )
             Result.retry()
         } catch (error: HttpException) {
             app.butler.markRefreshFailure(account)
-            if (error.code() in 400..499 && error.code() !in listOf(401, 408, 429)) Result.failure()
-            else Result.retry()
+            val retryable = error.code() !in 400..499 || error.code() in listOf(401, 408, 429)
+            val fields = "duration_ms=${elapsed()} status=${error.code()} " +
+                if (retryable) "outcome=retry reason=http_status" else "outcome=failed reason=http_status recovery=none"
+            if (retryable) Diagnostics.warning(Diagnostics.WORK_TAG, "worker_outcome", fields)
+            else Diagnostics.error(Diagnostics.WORK_TAG, "worker_outcome", fields)
+            if (retryable) Result.retry() else Result.failure()
         }
     }
 }

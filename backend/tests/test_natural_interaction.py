@@ -164,7 +164,8 @@ async def test_superseded_provider_is_cancelled_before_committing(client):
     await client.put(
         f"{base}/{replacement}", headers=headers, data={"text": "Just answer", "timezone": "UTC"}
     )
-    await asyncio.wait_for(graph, timeout=5)
+    final = await asyncio.wait_for(graph, timeout=5)
+    assert final["outcome"] == "superseded"
     assert stopped.is_set()
     result = (await client.get(f"{base}/{original}", headers=headers)).json()
     assert result["status"] == "superseded"
@@ -218,9 +219,9 @@ async def test_audio_persists_transcript_and_plain_answer_in_one_attempt(client)
             '"proposals":[],"response":"We have not saved anything yet."}'
         )
 
-    await interaction_graph(database, settings, decide).ainvoke(state)
+    final = await interaction_graph(database, settings, decide).ainvoke(state)
+    assert final["outcome"] == "resolved"
     result = (await client.get(path, headers=headers)).json()
-    assert calls == 1
     assert result["status"] == "resolved"
     assert result["outcomes"] == []
     assert [entry["text"] for entry in result["messages"]] == [

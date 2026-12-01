@@ -1,4 +1,8 @@
-"""Translate prepared context into one OpenAI tool call and validate its result."""
+"""Translate prepared context into one OpenAI tool call, classify provider outcomes and validate it.
+
+Transport success and decision validity are logged separately: a completed HTTP call with a
+malformed tool result is never reported as a validated Butler decision.
+"""
 
 import base64
 import json
@@ -7,12 +11,23 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Annotated, cast
 
-from openai import APIStatusError, AsyncOpenAI
-from openai.types.chat import ChatCompletionMessageParam
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    AuthenticationError,
+    BadRequestError,
+    NotFoundError,
+    PermissionDeniedError,
+    RateLimitError,
+)
+from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.config import Settings
 from app.context_builder import PreparedAIContext
+from app.logging_config import diagnostic_fields, provider_code
 from app.personal_context import ContextMutation
 
 logger = logging.getLogger(__name__)
@@ -30,6 +45,22 @@ class ContextProposal(BaseModel):
 
 class InteractionCapacityError(RuntimeError):
     """Report provider input capacity without exposing provider error details."""
+
+
+class ProviderFailure(RuntimeError):
+    """Carry a stable provider failure reason code without provider error text."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+class InvalidProviderOutput(ValueError):
+    """Report a completed provider call whose tool result cannot become a Butler decision."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 class ButlerDecision(BaseModel):
@@ -69,20 +100,62 @@ def parse_decision(arguments: str) -> ButlerDecision:
     return ButlerDecision.model_validate(payload)
 
 
+def classify_status_error(exc: APIStatusError) -> str:
+    """Map provider HTTP status and code to a stable reason without copying the error body."""
+    if provider_code(exc.code) == "context_length_exceeded" or exc.status_code == 413:
+        return "capacity_limit"
+    if isinstance(exc, AuthenticationError | PermissionDeniedError):
+        return "authentication" if isinstance(exc, AuthenticationError) else "permission_denied"
+    if isinstance(exc, NotFoundError):
+        return "unavailable_model"
+    if isinstance(exc, RateLimitError):
+        return "rate_limit_or_quota"
+    if isinstance(exc, BadRequestError):
+        return "invalid_request"
+    if exc.status_code >= 500:
+        return "provider_service_failure"
+    return "provider_error"
+
+
+def validate_decision(result: ChatCompletion, audio: bytes | None) -> ButlerDecision:
+    """Confirm the single forced tool call and its structure before any mutation is applied."""
+    calls = result.choices[0].message.tool_calls if result.choices else None
+    if not calls or len(calls) != 1:
+        raise InvalidProviderOutput("tool_call_count")
+    call = calls[0]
+    if call.type != "function" or call.function.name != "butler_decision":
+        raise InvalidProviderOutput("unexpected_tool")
+    try:
+        decision = parse_decision(call.function.arguments)
+    except ValueError as exc:
+        raise InvalidProviderOutput("invalid_arguments") from exc
+    if audio is not None and decision.transcript is None:
+        raise InvalidProviderOutput("missing_transcript")
+    return decision
+
+
 def openai_decider(settings: Settings) -> DecideInteraction:
     """Use the configured model for text or audio with one common decision contract."""
 
     async def decide(context: PreparedAIContext, audio: bytes | None) -> ButlerDecision:
+        # 1. Confirm the configuration for this medium without contacting the provider.
+        medium = "audio" if audio is not None else "text"
         model = settings.butler_audio_model if audio is not None else settings.openai_model
         key = settings.openai_api_key.get_secret_value() if settings.openai_api_key else None
         if not model or not key:
             logger.warning(
-                "provider_invocation outcome=rejected reason=missing_configuration "
-                "model=%s medium=%s",
-                model or "unconfigured",
-                "audio" if audio is not None else "text",
+                "%s",
+                diagnostic_fields(
+                    component="provider",
+                    phase="configuration",
+                    medium=medium,
+                    outcome="rejected",
+                    reason="missing_configuration",
+                ),
             )
-            raise RuntimeError("Butler model is not configured")
+            raise ProviderFailure("missing_configuration")
+
+        # 2. Build the request with the same single tool-call contract as before.
         payload = json.dumps(context.payload, ensure_ascii=False)
         messages: list[ChatCompletionMessageParam] = [
             {"role": "system", "content": context.instructions}
@@ -105,10 +178,12 @@ def openai_decider(settings: Settings) -> DecideInteraction:
                     ],
                 }
             )
+
+        # 3. Invoke the provider once and keep its request identifier for correlation.
         started = time.perf_counter()
         try:
             async with AsyncOpenAI(api_key=key, timeout=90, max_retries=0) as client:
-                result = await client.chat.completions.create(
+                raw = await client.chat.completions.with_raw_response.create(
                     model=model,
                     messages=messages,
                     modalities=["text"],
@@ -125,77 +200,103 @@ def openai_decider(settings: Settings) -> DecideInteraction:
                     ],
                     tool_choice={"type": "function", "function": {"name": "butler_decision"}},
                 )
-            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            result = raw.parse()
         except APIStatusError as exc:
-            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
-            if exc.code == "context_length_exceeded" or exc.status_code == 413:
-                logger.warning(
-                    "provider_invocation outcome=failed reason=capacity_limit model=%s "
-                    "duration_ms=%s provider_status=%s",
-                    model,
-                    elapsed_ms,
-                    exc.status_code,
-                )
+            reason = classify_status_error(exc)
+            logger.warning(
+                "%s",
+                diagnostic_fields(
+                    component="provider",
+                    phase="transport",
+                    model=model,
+                    medium=medium,
+                    outcome="failed",
+                    reason=reason,
+                    duration_ms=_elapsed_ms(started),
+                    provider_status=exc.status_code,
+                    provider_error_code=provider_code(exc.code),
+                    provider_request_id=exc.request_id,
+                ),
+            )
+            if reason == "capacity_limit":
                 raise InteractionCapacityError from exc
-            reason = (
-                "authentication"
-                if exc.status_code in (401, 403)
-                else (
-                    "rate_limit"
-                    if exc.status_code == 429
-                    else ("unavailable_model" if exc.status_code == 404 else "provider_error")
-                )
-            )
-            logger.warning(
-                "provider_invocation outcome=failed reason=%s model=%s duration_ms=%s "
-                "provider_status=%s",
-                reason,
-                model,
-                elapsed_ms,
-                exc.status_code,
-            )
-            raise
-        except TimeoutError:
-            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
-            logger.warning(
-                "provider_invocation outcome=failed reason=timeout model=%s duration_ms=%s",
-                model,
-                elapsed_ms,
-            )
-            raise
-        except Exception as exc:
-            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
-            logger.warning(
-                "provider_invocation outcome=failed reason=connectivity_or_provider_error "
-                "model=%s duration_ms=%s exception_type=%s",
-                model,
-                elapsed_ms,
-                type(exc).__name__,
-            )
-            raise
-        usage = getattr(result, "usage", None)
-        usage_details = getattr(usage, "prompt_tokens_details", None) if usage else None
+            raise ProviderFailure(reason) from exc
+        except APITimeoutError as exc:
+            _log_transport_failure(model, medium, started, "timeout", exc)
+            raise ProviderFailure("timeout") from exc
+        except APIConnectionError as exc:
+            _log_transport_failure(model, medium, started, "connectivity_failure", exc)
+            raise ProviderFailure("connectivity_failure") from exc
+
+        # 4. Record provider usage as transport success, then validate the decision separately.
+        usage = result.usage
+        usage_details = usage.prompt_tokens_details if usage else None
         logger.info(
-            "provider_invocation outcome=succeeded model=%s duration_ms=%s "
-            "input_tokens=%s output_tokens=%s cached_input_tokens=%s "
-            "audio_input_tokens=%s request_id=%s",
-            model,
-            elapsed_ms,
-            getattr(usage, "prompt_tokens", None) if usage else None,
-            getattr(usage, "completion_tokens", None) if usage else None,
-            getattr(usage_details, "cached_tokens", None) if usage_details else None,
-            getattr(usage_details, "audio_tokens", None) if usage_details else None,
-            getattr(result, "id", None),
+            "%s",
+            diagnostic_fields(
+                component="provider",
+                phase="transport",
+                model=model,
+                medium=medium,
+                outcome="succeeded",
+                duration_ms=_elapsed_ms(started),
+                input_tokens=usage.prompt_tokens if usage else None,
+                output_tokens=usage.completion_tokens if usage else None,
+                cached_input_tokens=usage_details.cached_tokens if usage_details else None,
+                audio_input_tokens=getattr(usage_details, "audio_tokens", None)
+                if usage_details
+                else None,
+                provider_request_id=raw.headers.get("x-request-id"),
+                provider_completion_id=result.id,
+            ),
         )
-        calls = result.choices[0].message.tool_calls if result.choices else None
-        if not calls or len(calls) != 1:
-            raise ValueError("Expected one Butler decision")
-        call = calls[0]
-        if call.type != "function" or call.function.name != "butler_decision":
-            raise ValueError("Unexpected provider tool")
-        decision = parse_decision(call.function.arguments)
-        if audio is not None and decision.transcript is None:
-            raise ValueError("The provider did not return a transcript")
+        try:
+            decision = validate_decision(result, audio)
+        except InvalidProviderOutput as exc:
+            logger.warning(
+                "%s",
+                diagnostic_fields(
+                    component="provider",
+                    phase="decision_validation",
+                    medium=medium,
+                    outcome="failed",
+                    reason=exc.reason,
+                ),
+            )
+            raise
+        logger.info(
+            "%s",
+            diagnostic_fields(
+                component="provider",
+                phase="decision_validation",
+                medium=medium,
+                outcome="succeeded",
+            ),
+        )
         return decision
 
     return decide
+
+
+def _elapsed_ms(started: float) -> float:
+    """Measure provider wall time with a monotonic clock in milliseconds."""
+    return round((time.perf_counter() - started) * 1000, 1)
+
+
+def _log_transport_failure(
+    model: str, medium: str, started: float, reason: str, exc: BaseException
+) -> None:
+    """Record a transport failure by reason and exception type, never by message text."""
+    logger.warning(
+        "%s",
+        diagnostic_fields(
+            component="provider",
+            phase="transport",
+            model=model,
+            medium=medium,
+            outcome="failed",
+            reason=reason,
+            duration_ms=_elapsed_ms(started),
+            exception_type=type(exc).__name__,
+        ),
+    )

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import AuthSession, now
+from app.logging_config import diagnostic_fields
 from app.models import ConversationEntry, InteractionRequest
 from app.personal_context import CurrentAccount, lock_account
 
@@ -151,10 +152,6 @@ async def submit_interaction(
     audio: UploadFile | None = None,
 ) -> InteractionResult:
     """Accept one validated request and atomically supersede unfinished work."""
-    logger.info(
-        "interaction_acceptance request_id=%s phase=validate outcome=started",
-        request_id,
-    )
     # 1. Validate the input before changing existing requests.
     try:
         ZoneInfo(timezone)
@@ -180,15 +177,25 @@ async def submit_interaction(
     if existing:
         if existing.fingerprint and existing.fingerprint != digest:
             logger.warning(
-                "interaction_acceptance request_id=%s phase=replay outcome=rejected "
-                "reason=request_id_reused_with_different_input",
-                request_id,
+                "%s",
+                diagnostic_fields(
+                    component="interaction",
+                    phase="acceptance",
+                    interaction_id=request_id,
+                    outcome="rejected",
+                    reason="request_id_reused_with_different_input",
+                ),
             )
             raise HTTPException(409, "Request ID already used for different input")
         logger.info(
-            "interaction_acceptance request_id=%s phase=replay outcome=idempotent new_state=%s",
-            request_id,
-            existing.status,
+            "%s",
+            diagnostic_fields(
+                component="interaction",
+                phase="acceptance",
+                interaction_id=request_id,
+                outcome="idempotent_replay",
+                current_state=existing.status,
+            ),
         )
         return await interaction_result(session, existing)
 
@@ -224,10 +231,16 @@ async def submit_interaction(
         await append_message(session, row, "user", text, input_at)
     await session.commit()
     logger.info(
-        "interaction_acceptance request_id=%s phase=accept outcome=succeeded "
-        "new_state=accepted medium=%s",
-        request_id,
-        medium,
+        "%s",
+        diagnostic_fields(
+            component="interaction",
+            phase="acceptance",
+            interaction_id=request_id,
+            outcome="succeeded",
+            previous_state=None,
+            new_state="accepted",
+            medium=medium,
+        ),
     )
     return await interaction_result(session, row)
 
@@ -277,7 +290,6 @@ async def cancel(
     request_id: UUID, request: Request, account: CurrentAccount, session: AuthSession
 ) -> InteractionResult:
     """Stop unfinished work, including uploads still in flight, and preserve committed results."""
-    logger.info("interaction_cancel request_id=%s phase=request outcome=started", request_id)
     await lock_account(session, account.id)
     row = await session.get(InteractionRequest, (account.id, request_id))
     if row is None:
@@ -292,9 +304,14 @@ async def cancel(
         row.audio = None
         await session.commit()
     logger.info(
-        "interaction_cancel request_id=%s phase=request outcome=succeeded new_state=%s",
-        request_id,
-        row.status,
+        "%s",
+        diagnostic_fields(
+            component="interaction",
+            phase="cancellation",
+            interaction_id=request_id,
+            outcome="succeeded",
+            current_state=row.status,
+        ),
     )
     return await interaction_result(session, row)
 
@@ -309,11 +326,6 @@ async def retry(
     audio: UploadFile | None = None,
 ) -> InteractionResult:
     """Retry the latest failed attempt with its original input and identity."""
-    logger.info(
-        "interaction_retry request_id=%s expected_attempt=%s phase=request outcome=started",
-        request_id,
-        expected_attempt,
-    )
     data = await read_audio(audio)
     await lock_account(session, account.id)
     row = await owned_request(session, account.id, request_id)
@@ -342,11 +354,15 @@ async def retry(
         row.session_family_id = cast(UUID, request.state.session_family_id)
         await session.commit()
     logger.info(
-        "interaction_retry request_id=%s expected_attempt=%s phase=request outcome=%s new_state=%s",
-        request_id,
-        expected_attempt,
-        "succeeded" if row.status == "accepted" else "rejected",
-        row.status,
+        "%s",
+        diagnostic_fields(
+            component="interaction",
+            phase="retry",
+            interaction_id=request_id,
+            expected_attempt=expected_attempt,
+            outcome="succeeded" if row.status == "accepted" else "rejected",
+            current_state=row.status,
+        ),
     )
     return await interaction_result(session, row)
 

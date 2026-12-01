@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import AuthSession, resolve_bearer_account
+from app.logging_config import diagnostic_fields
 from app.models import Account, ContextMutationReceipt, PersonalContext
 
 router = APIRouter(prefix="/account/context", tags=["personal-context"])
@@ -226,24 +227,30 @@ async def mutate_context(
     operation_id: UUID, mutation: ContextMutation, account: CurrentAccount, session: AuthSession
 ) -> ContextMutationResult:
     """Apply one direct operation or replay the result after a lost response."""
-    logger.info(
-        "context_mutation operation_id=%s phase=apply outcome=started",
-        operation_id,
-    )
     await lock_account(session, account.id)
     digest = hashlib.sha256(mutation.model_dump_json().encode()).hexdigest()
     receipt = await session.get(ContextMutationReceipt, (account.id, operation_id))
     if receipt:
         if receipt.digest != digest:
             logger.warning(
-                "context_mutation operation_id=%s phase=replay outcome=rejected "
-                "reason=operation_id_reused_with_different_input",
-                operation_id,
+                "%s",
+                diagnostic_fields(
+                    component="context",
+                    phase="mutation",
+                    operation_id=operation_id,
+                    outcome="rejected",
+                    reason="operation_id_reused_with_different_input",
+                ),
             )
             raise HTTPException(409, "Operation ID already used for different input")
         logger.info(
-            "context_mutation operation_id=%s phase=replay outcome=idempotent",
-            operation_id,
+            "%s",
+            diagnostic_fields(
+                component="context",
+                phase="mutation",
+                operation_id=operation_id,
+                outcome="idempotent_replay",
+            ),
         )
         return ContextMutationResult.model_validate(receipt.result)
     result = await apply_context_mutation(session, account.id, mutation)
@@ -257,9 +264,15 @@ async def mutate_context(
     )
     await session.commit()
     logger.info(
-        "context_mutation operation_id=%s phase=apply outcome=%s reason=%s",
-        operation_id,
-        result.outcome,
-        result.reason or "none",
+        "%s",
+        diagnostic_fields(
+            component="context",
+            phase="mutation",
+            operation_id=operation_id,
+            outcome=result.outcome,
+            reason=result.reason,
+            record_id=result.record.id if result.record else None,
+            revision=result.record.revision if result.record else None,
+        ),
     )
     return result
