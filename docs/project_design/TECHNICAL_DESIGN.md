@@ -10,7 +10,7 @@ The three business workflows are Butler Processing, Data Management and Daily Ev
 
 ## 2. Architecture
 
-Use a modular FastAPI backend with PostgreSQL and an Android application using Kotlin, Jetpack Compose and Room. Use authenticated HTTPS for communication, Android scheduling facilities for local execution, and background work for durable synchronization and resource preparation. See [Project Foundation](implementation/00_PROJECT_FOUNDATION.md) for the required stack and [Development](../DEVELOPMENT.md#configuration-contract) for environment variables, defaults and ownership.
+Use a modular FastAPI backend with PostgreSQL and an Android application using Kotlin, Jetpack Compose and Room. Use authenticated API communication over HTTPS outside the scoped local development connection. Use Android scheduling facilities for local execution and background work for durable synchronization and resource preparation. See [Project Foundation](implementation/00_PROJECT_FOUNDATION.md) for the required stack and [Development](../DEVELOPMENT.md#configuration-contract) for environment variables, defaults and ownership.
 
 ```mermaid
 flowchart TD
@@ -36,7 +36,7 @@ flowchart TD
 - Maintain authoritative synchronized personal context, daily events, conversation history and generated content.
 - Perform intelligent processing, validate decisions and apply accepted changes.
 - Initiate nightly preparation independently of Android availability.
-- Provide synchronization and speech generation capabilities.
+- Provide synchronization and coordinate approved remote briefing speech generation. Speech generation uses remote providers. The app can play previously prepared audio offline.
 
 ### Android responsibilities
 
@@ -92,6 +92,12 @@ AI output is structured: faithful transcription when applicable, proposed contex
 Prefer one AI invocation for an ordinary natural interaction attempt, including transcription when applicable. Prefer one invocation for nightly planning and Morning Brief together. Do not invoke AI solely to produce failure feedback. The application constructs truthful outcome feedback when proposed success statements no longer match actual results.
 
 Independent valid intentions may succeed separately; dependent operations must not proceed when prerequisites fail. Ordinary questions require no mutations. Context maintenance must preserve future and uncertain information.
+
+### Recent conversation selection
+
+For ordinary natural interaction, `BUTLER_HISTORY_WINDOW_MINUTES` defaults to 30 minutes and `BUTLER_HISTORY_LIMIT` defaults to six individual messages. Use the processing time as the reference. Filter eligible stored conversation messages to the authenticated account and the configured window, including its cutoff. Select the newest messages up to the configured count, then present them to the model in chronological order. Use a consistent order when timestamps match.
+
+This selection only bounds the messages supplied to the model. It leaves persistent conversation history intact. Select applicable long-term Personal Context and relevant Daily Events independently. Pass the current user input separately. Pending clarification information, when eligible, is a separate input governed by the [clarification and retention policy](implementation/README.md#open-product-decisions).
 
 ### Interaction lifecycle
 
@@ -159,7 +165,7 @@ Contracts must distinguish accepted, pending, completed, cancelled, validation f
 ## 9. Reliability and security
 
 - Enforce user ownership at every backend data and resource boundary; administrator operations require separate authorization.
-- Keep provider credentials server-side; protect authentication tokens on Android. Use HTTPS and avoid logging private context, voice content or credentials unnecessarily.
+- Keep provider credentials server-side; protect authentication tokens on Android. Scope cleartext to local development and require HTTPS for production traffic. Avoid logging private context, voice content or credentials unnecessarily.
 - Validate AI outputs and administrator configuration; neither can bypass application authorization or execute arbitrary code.
 - Use transactions and durable idempotency identities for operations with side effects. Avoid holding database transactions open during AI or network calls.
 - Handle cancellation and stale revisions at commit boundaries. Recover interrupted work without duplicating mutations or automatic delivery.
@@ -173,6 +179,7 @@ Contracts must distinguish accepted, pending, completed, cancelled, validation f
 | Ordinary question | Accurate response without unnecessary mutation |
 | Cancel gym and request meeting with missing time | Cancellation succeeds; meeting clarification remains |
 | Empty voice submission | Existing valid request is unaffected |
+| Configured history window and cap | Exclude messages from other accounts and outside the window. Supply at most the configured number of newest eligible messages in chronological order while preserving stored history. Verify the defaults and an overridden window and cap |
 | New valid interaction during processing | Uncommitted superseded decisions cannot apply |
 | Offline interaction | One pending request, further submission disabled until resolved |
 | Offline context edit | Durable local change; synchronization preserves intent |
@@ -193,7 +200,7 @@ Use focused unit tests for business invariants, integration tests for persistenc
 
 ## 11. Implementation strategy
 
-Implement cohesive vertical slices in the order specified in the [roadmap](implementation/README.md). Each initiative defines its scope, contracts, behavior scenarios and verification. The agent may choose file organization, class boundaries, libraries and internal algorithms, provided the design and acceptance criteria are satisfied. Avoid speculative abstractions and duplicate sources of truth.
+Implement and functionally verify cohesive vertical slices in the order specified in the [roadmap](implementation/README.md) using an isolated development environment. [Production deployment](../DEPLOYMENT.md) follows implementation and functional verification as a separate phase. Production rollout contracts and operations are outside the implementation gates. Each initiative defines its scope, contracts, behavior scenarios and verification. The agent may choose file organization, class boundaries, libraries and internal algorithms, provided the design and acceptance criteria are satisfied. Avoid speculative abstractions and duplicate sources of truth.
 
 ## 12. Decisions requiring finalization before affected implementation
 

@@ -28,7 +28,7 @@ Expected behavior:
 
 - Remember the beach preference.
 - Record the beach visit as time-bound personal context applicable tomorrow at 4 PM.
-- Present the visit in Upcoming Events according to `DAILY_PLANNING.md`.
+- Present the visit in Upcoming Events according to [Daily Planning](DAILY_PLANNING.md#7-upcoming-events).
 - Acknowledge both outcomes.
 
 ## 3. Decision-Making
@@ -77,7 +77,7 @@ Prefer acknowledgment over unnecessary confirmation.
 
 Communicate significant decisions clearly and never claim that an unsuccessful action succeeded.
 
-Communication follows the shared language and personality requirements in `../PRODUCT_PRINCIPLES.md`.
+Communication follows the shared language and personality requirements in [Product Principles](../PRODUCT_PRINCIPLES.md).
 
 ## 6. Processing and Recovery
 
@@ -89,7 +89,7 @@ Allow at most one unresolved offline interaction. Preserve it, indicate pending 
 
 Complete independent intentions where possible; clarify only unresolved intentions. Dependent changes require successful prerequisites. Report actual outcomes, including partial success. Preserve the original text or faithful voice transcription and the actual delivered response in conversation history.
 
-Use one AI invocation per interaction processing attempt, including voice transcription. Do not invoke AI again solely to generate failure feedback.
+Follow the [Butler processing contract](../TECHNICAL_DESIGN.md#processing-contract) for AI invocation, voice transcription and deterministic failure feedback.
 
 ### Behavior examples
 

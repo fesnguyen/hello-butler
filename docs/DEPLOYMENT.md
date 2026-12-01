@@ -1,6 +1,6 @@
 # Hello Butler deployment
 
-The rebuilt backend and Android release go live only after explicit release approval. During the rebuild, verify the application in a separate Compose project, on a separate database/volume with separate credentials, and behind a test endpoint. Keep the serving release, its data, tunnel route and Showcase artifacts isolated from rebuild jobs.
+Production deployment is a separate phase after the backend and Android app have been implemented and functionally verified. The procedures below are preliminary and will be finalized during that phase. Release still requires explicit approval. During implementation, use the isolated local [development setup](DEVELOPMENT.md) with its own Compose project, database, volume and credentials. Production Cloudflare configuration, production signing, APK publication, CI/CD rollout, production migration execution and final image and host-port contracts are deferred. Keep the serving release, its data, tunnel route and Showcase artifacts isolated from rebuild jobs.
 
 ## Windows host and configuration
 
@@ -25,7 +25,7 @@ Restrict the directories to the operator and required runner identity. Use [the 
 | Candidate or production PostgreSQL | Private Compose service `postgres:5432` and environment-specific volume, network, role and database. |
 | Public clients | HTTPS via a named Cloudflare Tunnel and environment-specific host route. A Windows-hosted connector forwards to the intended loopback origin. |
 
-The foundation Compose backend service accepts the selected immutable backend image and a configurable loopback host port. Use explicit Compose project names on every operation and scoped volumes without shared external names. Confirm the environment, project, service, volume, database and role match the deployment target before migration. Do not reuse the serving database or credentials from a rebuild. Bind legacy or local DB host ports only if needed and avoid collisions. Production client traffic uses HTTPS; no production Android cleartext exception. Keep a Cloudflare Tunnel test route separate before cutover. Verify origin access stays local and exercise the actual public HTTPS route when approved.
+During the deployment phase, define how Compose selects the immutable backend image and the configurable loopback host port. Use explicit Compose project names on every operation and scoped volumes without shared external names. Confirm the environment, project, service, volume, database and role match the deployment target before migration. Do not reuse the serving database or credentials from a rebuild. Bind legacy or local DB host ports only if needed and avoid collisions. Production client traffic uses HTTPS; no production Android cleartext exception. Keep a Cloudflare Tunnel test route separate before cutover. Verify origin access stays local and exercise the actual public HTTPS route when approved.
 
 ## CI, artifact staging and promotion
 
@@ -40,7 +40,7 @@ The rollout workflow must explicitly cover backend type checking, schema migrati
 
 ### Example candidate rollout
 
-These PowerShell commands use the future foundation’s Compose service contracts. Run from the repository root with candidate-only configuration, named volumes and the approved candidate image digest configured in Compose. The migration container and service use the same explicit environment and database. Use a private loopback candidate port, for example 18000.
+This PowerShell example records the rollout sequence for the deployment phase. Its Compose service contracts, image input and host-port input are preliminary. Finalize them before using the example with candidate-only configuration, named volumes and an approved candidate image digest. The migration container and service use the same explicit environment and database. Use a private loopback candidate port, for example 18000.
 
 ~~~powershell
 $butlerCandidateProject = 'hello-butler-candidate'

@@ -31,7 +31,7 @@ Do not assume an activity occurred merely because it was scheduled.
 
 ## 4. Delivery
 
-The evening experience is spoken in a calm, considerate and professional manner.
+When speech is eligible under the user’s delivery settings, deliver the evening summary in a calm, considerate and professional manner. Keep available text readable independently of playback.
 
 **Example:**
 

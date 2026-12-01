@@ -111,7 +111,7 @@ It can:
 - Request clarification when essential information is missing.
 - Confirm its understanding when necessary.
 
-All interactions appear in one compact conversation, including voice transcriptions, text, Butler responses and event notifications. Optional spoken responses respect user settings.
+All interactions appear in one compact conversation, including voice transcriptions, text, Butler responses and event notifications. Ordinary Butler responses are text only. Scheduled briefing speech follows the applicable delivery settings.
 
 ### 3.7 Personal Care
 

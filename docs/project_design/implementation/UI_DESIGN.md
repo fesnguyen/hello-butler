@@ -40,9 +40,9 @@ flowchart TD
     Context -->|Back| Settings
 ```
 
-- Conversation's top bar contains Daily Events and Settings. If space requires it, move Settings into More and omit its standalone icon there. Use one app bar per destination. Talk and Text remain in the conversation footer. The system Back gesture and leading Back button use the same behavior.
+- Conversation's top bar contains Daily Events and Settings. If space requires it, move Settings into More and omit its standalone icon there. Use one app bar per destination. Talk and Text remain in the conversation footer. Press and hold Talk to record, then release to submit valid speech. The system Back gesture and leading Back button use the same behavior.
 - Session restoration resolves account ownership before showing private content. An eligible offline session can enter cached conversation. Sign out clears the private back stack and returns to authentication. A stale or foreign-account external action cannot silently resume after sign-in.
-- Widget **Open** targets the current conversation. **Talk** transfers into visible capture after session and permission checks. See [Home Screen Widget](11_HOME_SCREEN_WIDGET.md) for the handoff.
+- Widget **Open** targets the current conversation. Tap **Talk** to transfer into visible recording after session and permission checks, with **Stop and Send** and **Cancel**. Both gestures use the same [Natural Interaction path](04_NATURAL_INTERACTION.md#business-rules). Leave widget long-press to the launcher. See [Home Screen Widget](11_HOME_SCREEN_WIDGET.md) for the handoff.
 - Android notification body taps resolve the current event. Opening reminders and prompts target their available conversation block, with Daily Events as fallback if no block is visible. Briefing content taps open read-only review. Eligible completion actions can update the event directly. A missing, cancelled or unauthorized target opens the safe owning surface with neutral feedback. [Event Execution](08_EVENT_EXECUTION.md) owns eligibility.
 - Daily Events and Settings return to the conversation and restore its scroll. Internal review returns to its caller. A direct external entry builds the safe parent route, with Conversation as its authenticated root. Back dismisses the topmost keyboard, overlay or dialog before navigating, subject to active recording and draft rules.
 

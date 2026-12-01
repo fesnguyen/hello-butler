@@ -34,7 +34,7 @@ The rebuild specification consists of [product and technical design](docs/projec
 
 ## 4. Plan Before Implementation
 
-Inspect relevant existing code before proposing technical changes.
+Inspect relevant code when changing an implementation. The clean-slate foundation starts from the authoritative specifications.
 
 For substantial changes, identify:
 

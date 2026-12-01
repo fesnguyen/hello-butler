@@ -36,7 +36,9 @@ Empty                                 Signed out
 
 ## Talk and navigation
 
-Use an explicit launcher action to deliver a Talk intent to the main activity whether it starts or is already open. Consume the intent once after the authenticated app reaches the resumed state. Resolve microphone permission in the foreground. On grant, open the conversation’s tap-style Talk session, with visible listening, Stop and send, and Cancel. Permission denial leaves a usable conversation with Text. Cancellation or leaving the active capture context discards the clip. Signed-out taps route to authentication without starting recording. Resolve stale targets to the conversation root after ownership checks.
+Use an explicit launcher action to deliver a Talk intent to the main activity whether it starts or is already open. Consume the intent once after the authenticated app reaches the resumed state. Resolve microphone permission in the foreground. A single tap on widget **Talk** starts recording in the foreground conversation once permission is available. Show visible listening feedback, **Stop and Send**, and **Cancel**. Leave long-press available to the launcher for moving, resizing or configuring the widget. Permission denial leaves a usable conversation with Text. Cancellation or leaving the active capture context discards the clip. Signed-out taps route to authentication without starting recording. Resolve stale targets to the conversation root after ownership checks.
+
+Use the [shared Natural Interaction path](04_NATURAL_INTERACTION.md#business-rules) for validation, submission, supersession, cancellation, offline limits, persistence, LangGraph processing and the text reply. Widget tap and app hold affect only how recording starts and finishes.
 
 Use supported App Widget views and actions. Keep the launcher projection readable with TalkBack, large text and multiple instances. Refresh from shared state when authorized messages, events, requests or account access change. Avoid continuous work for a live clock or playback and use supported launcher updates.
 
@@ -45,7 +47,7 @@ Use supported App Widget views and actions. Keep the launcher projection readabl
 Store only presentation dimensions and the render state needed by the launcher. Account, timeline and event data belong to the app’s shared records. Recheck current session identity before publishing each render and before handling clicks. Logout invalidates stale renders and actions before replacing all cached private previews.
 
 - A typed user question, Butler reply and eligible reminder reach the widget without creating new records. Rescheduling updates the same event block.
-- Talk from a cold or warm app instance resolves permissions, starts one visible capture when allowed, and submits through the ordinary conversation.
+- Tapping Talk with the app cold or warm resolves permissions and starts one visible capture when allowed. **Stop and Send** on valid speech produces the same accepted interaction type and conversation update as releasing held Talk in the app. Invalid or cancelled captures submit nothing. Long-press still allows the launcher to manage the widget.
 - Offline cached blocks and pending status stay truthful after resize and reconnect. A renderer begun before logout cannot restore private data.
 - Verify compact, normal, empty, loading, signed-out and offline states in a launcher with two widget instances, enlarged fonts and accessibility enabled.
 

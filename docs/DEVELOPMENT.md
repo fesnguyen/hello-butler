@@ -1,6 +1,6 @@
 # Hello Butler development
 
-This guide specifies the rebuild’s Windows development setup. The commands are the target workflow once [Project Foundation](project_design/implementation/00_PROJECT_FOUNDATION.md) has been implemented. Use a separate database, Compose project and Android debug identity from any running installation.
+This guide specifies the rebuild’s Windows development setup. The commands are the target workflow once [Project Foundation](project_design/implementation/00_PROJECT_FOUNDATION.md) has been implemented. Use a separate database, Compose project and Android debug identity from any running installation. Complete implementation and functional verification locally. The [production deployment phase](DEPLOYMENT.md) will finalize rollout configuration, signing and publication afterward.
 
 ## Prerequisites
 
@@ -8,7 +8,7 @@ Install Docker Desktop with Compose, Python 3.12+, `uv`, Android Studio, JDK 17,
 
 ## Configuration contract
 
-Use root `.env.example` as a template of names and placeholders. Copy it to a private `.env.dev` for local development. Production values come from the operator-managed `.env.production` described in [Deployment](DEPLOYMENT.md). The Compose `--env-file` controls interpolation. A container receives variables only through its declared environment or env-file settings. Uvicorn uses the appropriate explicit env file. A rebuild must validate the active environment and refuse missing required values or ambiguous database targeting.
+Use root `.env.example` as a template of names and placeholders. Copy it to a private `.env.dev` for local development. The operator-managed `.env.production` described in [Deployment](DEPLOYMENT.md) belongs to the future deployment phase. The Compose `--env-file` controls interpolation. A container receives variables only through its declared environment or env-file settings. Uvicorn uses the appropriate explicit env file. A rebuild must validate the active environment and refuse missing required values or ambiguous database targeting.
 
 | Owner and variables | Required and defaults |
 |---|---|
@@ -18,6 +18,7 @@ Use root `.env.example` as a template of names and placeholders. Copy it to a pr
 | Authentication: `JWT_SECRET`, `JWT_ALGORITHM`, `JWT_ISSUER`, `JWT_AUDIENCE`, `ACCESS_TOKEN_MINUTES`, `REFRESH_SESSION_DAYS` | Secret required once authentication is active, at least 32 random bytes. Defaults HS256, `hello-butler`, `hello-butler-api`, 15 and 30 respectively. Separate signing keys per environment. |
 | Authentication: `GOOGLE_OAUTH_CLIENT_ID` | Web OAuth client ID required when Google sign-in is enabled. Development can omit Google setup when verifying unrelated features. |
 | Butler: `OPENAI_API_KEY`, `OPENAI_MODEL`, `BUTLER_AUDIO_MODEL` | Server secret and explicit text model required for live AI. Configure voice-capable input model when Talk requires it. No provider credentials on Android. Select and validate supported model IDs during feature implementation. |
+| Butler recent history: `BUTLER_HISTORY_WINDOW_MINUTES`, `BUTLER_HISTORY_LIMIT` | Optional backend overrides. Defaults are 30 minutes and six individual messages. These settings only affect [recent messages supplied to the AI](project_design/TECHNICAL_DESIGN.md#recent-conversation-selection). |
 | Briefings: `BUTLER_TTS_MODEL`, `BUTLER_AUDIO_VOICE`, `BUTLER_AUDIO_ROOT` | Model and voice apply after remote briefing speech approval. Use an explicit model and voice for that environment. Audio root defaults to private `data/butler_audio` and must be a durable writable mount in production if stored there. |
 | Firebase backend: `FIREBASE_PROJECT_ID`, `FIREBASE_CREDENTIALS_PATH` | Optional locally. Required when server push is enabled. Path points to a privately mounted service-account JSON file readable by the process. |
 | Android Gradle: `BACKEND_BASE_URL`, `GOOGLE_SERVER_CLIENT_ID` | Debug URL defaults to `http://10.0.2.2:8001/`; release requires explicit HTTPS. Google ID matches the backend audience for the chosen environment. |
@@ -27,7 +28,7 @@ New feature settings must define their owner, validated range, defaults and beha
 
 ## Start the database and API
 
-Run from the repository root in PowerShell. Set `POSTGRES_DB=hello_butler_dev`, choose a dedicated development user/password, and set the matching `DATABASE_URL` in `.env.dev`. The foundation Compose service binds the dev database to loopback and keeps its named volume scoped to the Compose project. Use a unique project name and a free port. If 5433 is occupied, choose another port such as 5434 and change both `POSTGRES_HOST_PORT` and the URL in `.env.dev`. A different Compose project alone does not avoid a host port collision.
+Run from the repository root in PowerShell. Set `APP_ENV=development` and `POSTGRES_DB=hello_butler_dev` in `.env.dev`. Choose a dedicated development user/password and set `DATABASE_URL=postgresql+asyncpg://<dev-user>:<dev-password>@127.0.0.1:5433/hello_butler_dev` with those values. Check that exported environment variables do not override the development target. The foundation Compose service uses PostgreSQL 16, waits on a `pg_isready` health check, binds the dev database to loopback and keeps its named volume scoped to the Compose project. Use a unique project name and a free port. If 5433 is occupied, choose another port such as 5434 and change both `POSTGRES_HOST_PORT` and the URL in `.env.dev`. A different Compose project alone does not avoid a host port collision.
 
 ~~~powershell
 if (-not (Test-Path .env.dev)) { Copy-Item .env.example .env.dev }
@@ -66,7 +67,7 @@ The [emulator’s host-loopback alias](https://developer.android.com/studio/run/
 ## Google OAuth
 
 1. Configure the Google Cloud consent screen and test accounts for the development environment. Create an Android OAuth client with the actual application ID and the corresponding certificate SHA-1. Use `.\gradlew.bat signingReport` for debug credentials.
-2. Register the release package and the certificate that signs the delivered APK separately. For Play distribution use the Play app-signing certificate, and for direct Showcase distribution use the certificate on the signed artifact. Obtain it using `apksigner verify --print-certs`.
+2. During the deployment phase, register the release package and the certificate that signs the delivered APK separately. For Play distribution use the Play app-signing certificate, and for direct Showcase distribution use the certificate on the signed artifact. Obtain it using `apksigner verify --print-certs`.
 3. Create a Web application OAuth client. Use its ID as both Android `GOOGLE_SERVER_CLIENT_ID` and backend `GOOGLE_OAUTH_CLIENT_ID`. Credential Manager requests an ID token for that audience. See [Android’s Credential Manager guide](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation) and the [server validation rules](project_design/implementation/01_AUTHENTICATION.md#business-rules).
 
 ## Firebase and live AI verification
