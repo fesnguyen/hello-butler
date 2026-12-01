@@ -241,7 +241,9 @@ internal class ButlerRepository(
         write(active) { account ->
             records.forEach { mergeContext(account, it) }
             // Only the response for a specific request can replace its provisional message.
-            val provisional = dao.requests(account).filter { it.status in unresolvedInteractionStates }.map { it.id }.toSet()
+            val provisional = dao.requests(account).filter {
+                it.status in unresolvedInteractionStates || it.status == "superseding"
+            }.map { it.id }.toSet()
             dao.putMessages(messages.filter { it.requestId !in provisional }.map { it.local(account) })
         }
         refreshErrors.value = refreshErrors.value - active.profile.id

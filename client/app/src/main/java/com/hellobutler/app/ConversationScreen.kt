@@ -96,6 +96,7 @@ internal fun ConversationScreen(
     var recording by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     var voiceSubmission by remember { mutableStateOf<Job?>(null) }
+    var tapAfterPermission by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var beep by remember { mutableStateOf<ToneGenerator?>(null) }
     val account = active.profile.id
@@ -154,17 +155,21 @@ internal fun ConversationScreen(
     }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            error = "Microphone ready. Hold Talk or choose Tap to talk."
-        } else {
-            error = "Enable microphone permission in Android settings, or use Text."
+        when {
+            granted && tapAfterPermission -> start("tap")
+            granted -> error = "Microphone ready. Hold Talk to start recording."
+            else -> error = "Enable microphone permission in Android settings, or use Text."
         }
+        tapAfterPermission = false
     }
     val begin: (String) -> Unit = { mode ->
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         ) start(mode)
-        else permission.launch(Manifest.permission.RECORD_AUDIO)
+        else {
+            tapAfterPermission = mode == "tap"
+            permission.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
 
     DisposableEffect(lifecycle, recorder) {
