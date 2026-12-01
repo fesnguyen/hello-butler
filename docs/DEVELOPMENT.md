@@ -12,6 +12,7 @@ Use root `.env.example` as a template of names and placeholders. Copy it to a pr
 
 | Owner and variables | Required and defaults |
 |---|---|
+| Backend: `LOG_LEVEL` | Optional `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`. Development defaults to `DEBUG`; future production should use `INFO`. |
 | Compose: `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Required per environment. Use a distinct database name, role and generated password for every environment. |
 | Compose: `POSTGRES_HOST_PORT` | Development defaults to loopback port 5433. Production uses the private Compose network and does not need to publish PostgreSQL. |
 | Backend: `APP_ENV`, `DATABASE_URL` | Explicit environment and SQLAlchemy async URL required. A host dev process uses `127.0.0.1:5433`; a Compose backend uses `postgres:5432`. Percent-encode credentials in the URL if necessary. |
@@ -128,6 +129,40 @@ Use DEBUG for internal decisions and counts, INFO for meaningful lifecycle outco
 - Apply the same conventions to future planning, event execution, reminders, audio preparation, playback and other implemented components.
 
 Use safe, allowlisted diagnostic fields and stable reason codes. Unexpected failures need exception type, failure phase and actionable cause; development stack locations may be recorded without locals or unsafe exception messages. Do not dump raw exceptions from provider, database or HTTP libraries. Never log secrets, personal data, raw audio or AI prompts/responses. Keep diagnostics independent of business outcomes.
+
+### Implemented backend configuration
+
+Set `LOG_LEVEL=DEBUG|INFO|WARNING|ERROR|CRITICAL` in the explicit backend env file.
+Development defaults to `DEBUG`; production-oriented runs should select `INFO`.
+The backend uses Python timestamps, severity, component logger names and stable event names.
+Startup reports environment, log level, capability presence, configured text/audio models and history bounds.
+It does not report credential values, verify provider connectivity, or call external providers during startup.
+
+Backend events include HTTP correlation and timing, readiness failures, authentication phases,
+Personal Context mutations, interaction acceptance/cancellation/retry/supersession, processing
+attempt transitions, provider usage, mutation persistence and background-worker recovery.
+Fields use milliseconds for durations (`duration_ms`) and stable bounded values such as
+`outcome=`, `reason=`, `phase=`, `exception_type=`, and `provider_status=`.
+
+### Implemented Android Logcat tags
+
+| Tag | Responsibility |
+|---|---|
+| `HBSession` | App initialization, session restoration, refresh, sign-in and account cleanup. |
+| `HBNetwork` | Correlation IDs and HTTP/transport outcomes. |
+| `HBRoom` | Room migrations and persistence lifecycle. |
+| `HBWork` | WorkManager scheduling, execution and synchronization duration. |
+| `HBInteraction` | Local acceptance, validation and interaction request transitions. |
+| `HBContext` | Personal Context submission and reconciliation. |
+
+Verbose Android HTTP and interaction diagnostics are compiled as debug behavior.
+Warnings and errors remain available in release builds. Diagnostic fields do not contain tokens,
+credentials, private context content, conversation text, raw voice, prompts or responses.
+
+Filter one component with `adb logcat -v time HBSession:* HBNetwork:* HBRoom:* HBWork:* HBInteraction:* HBContext:* *:S`.
+Filter an account flow by a UUID request or operation only after validating it as a UUID:
+`adb logcat -v time | findstr "<request-or-operation-uuid>"`.
+The Android HTTP interceptor returns no credential-bearing headers or payloads.
 
 ### Troubleshooting and verification
 

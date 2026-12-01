@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta
 from typing import Literal, NotRequired, TypedDict, cast
 from uuid import UUID
@@ -51,9 +52,10 @@ class ButlerProcessingState(TypedDict):
 
 async def next_attempt(database: Database) -> ButlerProcessingState | None:
     """Claim an accepted request and make interrupted leases explicitly retryable."""
+    recovered = 0
     async with database.sessions() as session:
         instant = now()
-        await session.execute(
+        recovered_result = await session.execute(
             update(InteractionRequest)
             .where(
                 InteractionRequest.status == "processing",
@@ -66,6 +68,12 @@ async def next_attempt(database: Database) -> ButlerProcessingState | None:
                 result={"error": "Processing was interrupted. Retry when ready."},
             )
         )
+        recovered = recovered_result.rowcount or 0
+        if recovered:
+            logger.warning(
+                "worker_recovery phase=lease expiry_count=%s outcome=retryable_failure",
+                recovered,
+            )
         row = await session.scalar(
             select(InteractionRequest)
             .where(
@@ -87,6 +95,12 @@ async def next_attempt(database: Database) -> ButlerProcessingState | None:
             "attempt": row.attempt,
         }
         await session.commit()
+        logger.info(
+            "interaction_transition request_id=%s attempt=%s previous_state=accepted "
+            "new_state=processing reason=lease_claimed",
+            row.id,
+            row.attempt,
+        )
         return state
 
 
@@ -388,17 +402,41 @@ async def process_interactions(
     graph = interaction_graph(database, settings, decide)
 
     async def run(state: ButlerProcessingState) -> None:
+        started = time.perf_counter()
         try:
             await graph.ainvoke(state)  # pyright: ignore[reportUnknownMemberType]
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            logger.info(
+                "interaction_outcome request_id=%s attempt=%s phase=end_to_end "
+                "duration_ms=%s outcome=succeeded",
+                state["request_id"],
+                state["attempt"],
+                elapsed_ms,
+            )
         except Exception as exc:
-            logger.warning("Interaction %s failed (%s)", state["request_id"], type(exc).__name__)
+            elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
+            reason = (
+                "capacity_limit"
+                if isinstance(exc, InteractionCapacityError)
+                else "provider_or_processing_failure"
+            )
+            logger.error(
+                "interaction_outcome request_id=%s attempt=%s phase=processing "
+                "duration_ms=%s outcome=failed reason=%s exception_type=%s",
+                state["request_id"],
+                state["attempt"],
+                elapsed_ms,
+                reason,
+                type(exc).__name__,
+                exc_info=False,
+            )
             error = (
                 "Your saved context and this message exceed Butler's input capacity."
                 if isinstance(exc, InteractionCapacityError)
                 else "Butler could not complete this interaction. Try again."
             )
             async with database.sessions() as session:
-                await session.execute(
+                persisted = await session.execute(
                     update(InteractionRequest)
                     .where(
                         InteractionRequest.account_id == state["account_id"],
@@ -414,10 +452,23 @@ async def process_interactions(
                     )
                 )
                 await session.commit()
+                logger.info(
+                    "interaction_transition request_id=%s attempt=%s previous_state=processing "
+                    "new_state=failed reason=%s outcome_persisted=%s",
+                    state["request_id"],
+                    state["attempt"],
+                    reason,
+                    bool(persisted.rowcount),
+                )
 
     def completed(task: asyncio.Task[None]) -> None:
         if not task.cancelled() and task.exception() is not None:
-            logger.warning("Could not save the interaction outcome")
+            logger.error(
+                "worker_outcome phase=outcome_commit outcome=failed "
+                "reason=task_exception exception_type=%s",
+                type(task.exception()).__name__,
+                exc_info=False,
+            )
 
     tasks: set[asyncio.Task[None]] = set()
     try:
@@ -430,7 +481,11 @@ async def process_interactions(
                     tasks.add(task)
                     continue
             except Exception as exc:
-                logger.warning("Interaction queue unavailable (%s)", type(exc).__name__)
+                logger.warning(
+                    "worker_outcome phase=queue_poll outcome=retrying reason=database_unavailable "
+                    "retry_in_seconds=2 exception_type=%s",
+                    type(exc).__name__,
+                )
                 await asyncio.sleep(2)
             await asyncio.sleep(0.5)
     finally:

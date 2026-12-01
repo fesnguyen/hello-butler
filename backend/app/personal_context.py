@@ -1,6 +1,7 @@
 """Validate account context and apply revisioned edits from devices and Butler."""
 
 import hashlib
+import logging
 from datetime import date, time
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -15,6 +16,7 @@ from app.models import Account, ContextMutationReceipt, PersonalContext
 
 router = APIRouter(prefix="/account/context", tags=["personal-context"])
 CurrentAccount = Annotated[Account, Depends(resolve_bearer_account)]
+logger = logging.getLogger(__name__)
 
 
 class ContextValue(BaseModel):
@@ -224,12 +226,25 @@ async def mutate_context(
     operation_id: UUID, mutation: ContextMutation, account: CurrentAccount, session: AuthSession
 ) -> ContextMutationResult:
     """Apply one direct operation or replay the result after a lost response."""
+    logger.info(
+        "context_mutation operation_id=%s phase=apply outcome=started",
+        operation_id,
+    )
     await lock_account(session, account.id)
     digest = hashlib.sha256(mutation.model_dump_json().encode()).hexdigest()
     receipt = await session.get(ContextMutationReceipt, (account.id, operation_id))
     if receipt:
         if receipt.digest != digest:
+            logger.warning(
+                "context_mutation operation_id=%s phase=replay outcome=rejected "
+                "reason=operation_id_reused_with_different_input",
+                operation_id,
+            )
             raise HTTPException(409, "Operation ID already used for different input")
+        logger.info(
+            "context_mutation operation_id=%s phase=replay outcome=idempotent",
+            operation_id,
+        )
         return ContextMutationResult.model_validate(receipt.result)
     result = await apply_context_mutation(session, account.id, mutation)
     session.add(
@@ -241,4 +256,10 @@ async def mutate_context(
         )
     )
     await session.commit()
+    logger.info(
+        "context_mutation operation_id=%s phase=apply outcome=%s reason=%s",
+        operation_id,
+        result.outcome,
+        result.reason or "none",
+    )
     return result

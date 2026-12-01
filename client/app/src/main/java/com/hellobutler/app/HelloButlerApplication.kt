@@ -24,6 +24,11 @@ class HelloButlerApplication : Application() {
     /** Start restoration once and retry when Android reports an available default network. */
     override fun onCreate() {
         super.onCreate()
+        Diagnostics.info(
+            Diagnostics.SESSION_TAG,
+            "app_init",
+            "environment=${if (BuildConfig.DEBUG) "debug" else "release"} outcome=started",
+        )
         session = SessionManager(this, scope)
         butler = ButlerRepository(
             this, session,
