@@ -85,12 +85,6 @@ internal class ButlerRepository(
     suspend fun submit(active: AppState.Active, text: String?, voice: ByteArray? = null): Boolean {
         if (text != null && (text.isBlank() || text.length > 10000)) {
             Diagnostics.warning(Diagnostics.INTERACTION_TAG, "interaction_submit_rejected", "reason=invalid_text")
-            val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-            Diagnostics.warning(
-                Diagnostics.WORK_TAG,
-                "sync_outcome",
-                "duration_ms=$elapsed outcome=retryable reason=unfinished_queue",
-            )
             return false
         }
         if ((text == null) == (voice == null)) {
