@@ -160,7 +160,7 @@ def select_context(
         for word in re.findall(
             r"\w+", " ".join((text or "", *(item["text"] for item in history))).casefold()
         )
-        if len(word) >= 4
+        if len(word) >= 3
     }
 
     def relevance(record: ContextRecord) -> tuple[int, int, UUID]:
@@ -169,10 +169,9 @@ def select_context(
         )
         return len(terms & words), record.revision, record.id
 
-    applicable = sorted(
-        resolve_applicable_context(records, day.date()), key=relevance, reverse=True
-    )[:24]
-    active = {item.id for item in applicable}
+    active_records = resolve_applicable_context(records, day.date())
+    applicable = sorted(active_records, key=relevance, reverse=True)[:24]
+    active = {item.id for item in active_records}
     baselines = {item.value.exception_to for item in applicable if item.value}
     additional = [
         item

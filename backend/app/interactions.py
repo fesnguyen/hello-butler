@@ -187,20 +187,7 @@ async def submit_interaction(
     )
     for pending in predecessors:
         if await session.get(InteractionRequest, (account.id, pending)) is None:
-            session.add(
-                InteractionRequest(
-                    account_id=account.id,
-                    id=pending,
-                    session_family_id=family,
-                    medium="text",
-                    status="superseded",
-                    fingerprint="",
-                    timezone=timezone,
-                    attempt=0,
-                    created_at=instant,
-                    input_at=input_at,
-                )
-            )
+            session.add(terminal_request(account.id, pending, family, instant, "superseded"))
     row = InteractionRequest(
         account_id=account.id,
         id=request_id,
@@ -241,14 +228,42 @@ async def get_interaction(
     return await interaction_result(session, await owned_request(session, account.id, request_id))
 
 
+def terminal_request(
+    account_id: UUID,
+    request_id: UUID,
+    family: UUID,
+    instant: datetime,
+    status: Literal["cancelled", "superseded"],
+) -> InteractionRequest:
+    """Reserve a terminal request ID whose delayed upload must never start processing."""
+    return InteractionRequest(
+        account_id=account_id,
+        id=request_id,
+        session_family_id=family,
+        medium="text",
+        status=status,
+        fingerprint="",
+        timezone="UTC",
+        attempt=0,
+        created_at=instant,
+        input_at=instant,
+    )
+
+
 @router.post("/interactions/{request_id}/cancel")
 async def cancel(
-    request_id: UUID, account: CurrentAccount, session: AuthSession
+    request_id: UUID, request: Request, account: CurrentAccount, session: AuthSession
 ) -> InteractionResult:
-    """Cancel only unfinished work and preserve the outcome if it already committed."""
+    """Stop unfinished work, including uploads still in flight, and preserve committed results."""
     await lock_account(session, account.id)
-    row = await owned_request(session, account.id, request_id)
-    if row.status in UNFINISHED:
+    row = await session.get(InteractionRequest, (account.id, request_id))
+    if row is None:
+        row = terminal_request(
+            account.id, request_id, cast(UUID, request.state.session_family_id), now(), "cancelled"
+        )
+        session.add(row)
+        await session.commit()
+    elif row.status in UNFINISHED:
         row.status = "cancelled"
         row.lease_until = None
         row.audio = None
