@@ -26,7 +26,10 @@ class HelloButlerApplication : Application() {
         super.onCreate()
         session = SessionManager(this, scope)
         butler = ButlerRepository(
-            this, session, Room.databaseBuilder(this, ButlerDatabase::class.java, "butler.db").build(),
+            this, session,
+            Room.databaseBuilder(this, ButlerDatabase::class.java, "butler.db")
+                .addMigrations(contextOutboxMigration)
+                .build(),
         )
         session.onAccountCleared = { scope.launch { cleanRetiredAccounts() } }
         scope.launch { cleanRetiredAccounts() }

@@ -1,12 +1,15 @@
 // Persists account context, pending edits, conversation and request state in Room.
 package com.hellobutler.app
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /** Keeps an accepted context revision alongside an optional separate local intention. */
@@ -19,6 +22,8 @@ internal data class LocalContext(
     val operation: String? = null,
     val change: String? = null,
     val problem: String? = null,
+    @ColumnInfo(defaultValue = "0") val submitted: Boolean = false,
+    val followUp: String? = null,
 )
 
 /** Stores ordered conversation text independently of short-lived AI context windows. */
@@ -96,9 +101,19 @@ internal interface ButlerDao {
 /** Groups atomic local context edits and conversation acceptance in one database. */
 @Database(
     entities = [LocalContext::class, LocalMessage::class, LocalInteraction::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 internal abstract class ButlerDatabase : RoomDatabase() {
     abstract fun butler(): ButlerDao
+}
+
+/** Preserve existing offline edits and replay any operation the previous app may have sent. */
+internal val contextOutboxMigration = object : Migration(1, 2) {
+    /** Treat existing pending edits as uncertain so they replay under their original IDs. */
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE LocalContext ADD COLUMN submitted INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE LocalContext ADD COLUMN followUp TEXT")
+        db.execSQL("UPDATE LocalContext SET submitted = 1 WHERE operation IS NOT NULL")
+    }
 }

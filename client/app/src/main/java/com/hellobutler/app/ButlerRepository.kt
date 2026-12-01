@@ -60,26 +60,12 @@ internal class ButlerRepository(
         write(active) { account ->
             val id = edited?.id ?: UUID.randomUUID().toString()
             val current = dao.record(account, id)
-            check(current?.revision == edited?.revision && current?.operation == edited?.operation) {
-                "This record changed. Reopen it to review the latest version."
-            }
-            val update = when {
-                value == null -> ContextChange("remove", id, current?.revision)
-                current?.accepted == null -> ContextChange("add", value = value)
-                else -> ContextChange("update", id, current.revision, value)
-            }
-            if (value == null && (current?.revision == 0 || current?.accepted == null)) {
-                if (current?.revision == 0) dao.deleteContext(account, id)
-                else if (current != null) dao.putContext(current.copy(operation = null, change = null, problem = null))
-            } else {
-                dao.putContext(
-                    (current ?: LocalContext(account, id)).copy(
-                        operation = UUID.randomUUID().toString(),
-                        change = backendJson.encodeToString(ContextChange.serializer(), update),
-                        problem = null,
-                    ),
-                )
-            }
+            check(
+                current?.revision == edited?.revision && current?.operation == edited?.operation &&
+                    current?.followUp == edited?.followUp && current?.problem == edited?.problem
+            ) { "This record changed. Reopen it to review the latest version." }
+            val row = (current ?: LocalContext(account, id)).stage(value, UUID.randomUUID().toString())
+            if (row == null) dao.deleteContext(account, id) else dao.putContext(row)
         }
         schedule(active.profile.id)
     }
@@ -87,9 +73,11 @@ internal class ButlerRepository(
     /** Discard a conflicted proposal only when the same local operation is still present. */
     suspend fun keepAccepted(active: AppState.Active, edited: LocalContext) = write(active) { account ->
         val current = dao.record(account, edited.id)
-        if (current?.operation == edited.operation && current?.problem != null) {
+        if (current?.operation == edited.operation && current?.problem != null &&
+            current.followUp == edited.followUp && current.change == edited.change
+        ) {
             if (current.revision == 0) dao.deleteContext(account, edited.id)
-            else dao.putContext(current.copy(operation = null, change = null, problem = null))
+            else dao.putContext(current.clearEdit())
         }
     }
 
@@ -167,7 +155,10 @@ internal class ButlerRepository(
     suspend fun sync(active: AppState.Active): Boolean {
         val account = active.profile.id
         // 1. Reconcile direct edits before asking Butler to interpret pending input.
-        for (row in dao.pending(account)) syncContext(active, row)
+        for (row in dao.pending(account)) {
+            var id: String? = row.id
+            while (id != null) id = syncContext(active, id)
+        }
         prepareSnapshot(active)
 
         // 2. Submit once by ID and poll current statuses until the queue reaches a terminal state.
@@ -204,33 +195,37 @@ internal class ButlerRepository(
             ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
     }
 
-    /** Send an immutable operation and reconcile only the matching local intention. */
-    private suspend fun syncContext(active: AppState.Active, row: LocalContext) {
-        val change = backendJson.decodeFromString(ContextChange.serializer(), checkNotNull(row.change))
-        val accepted = try {
-            session.authenticated(active) { api.change(it, checkNotNull(row.operation), change) }
+    /** Freeze one payload before I/O and replay it until its receipt can be reconciled. */
+    private suspend fun syncContext(active: AppState.Active, id: String): String? {
+        // 1. Mark the current operation submitted before it can leave this process.
+        val row = write(active) { account ->
+            val current = dao.record(account, id)
+            if (current?.operation == null || current.problem != null) return@write null
+            current.copy(submitted = true).also { dao.putContext(it) }
+        } ?: return null
+        val operation = checkNotNull(row.operation)
+        val change = checkNotNull(row.outgoingChange())
+
+        // 2. Preserve the frozen ID and payload on any uncertain network outcome.
+        val receipt = try {
+            session.authenticated(active) { api.change(it, operation, change) }
         } catch (error: HttpException) {
             if (error.code() != 422) throw error
             ContextReceipt("invalid", reason = "The server could not accept these values. Review the edit.")
         }
-        write(active) { account ->
+
+        // 3. Incorporate the receipt and stage any newer intent in the same transaction.
+        return write(active) { account ->
             val latest = dao.record(account, row.id)
-            if (latest?.operation != row.operation || latest == null) return@write
-            if (accepted.outcome == "accepted" && accepted.record != null) {
-                if (row.id != accepted.record.id) dao.deleteContext(account, row.id)
-                mergeContext(account, accepted.record, clear = true)
-            } else {
-                val record = accepted.record
-                dao.putContext(
-                    latest.copy(
-                        revision = maxOf(latest.revision, record?.revision ?: 0),
-                        accepted = if (record != null && record.revision >= latest.revision) {
-                            record.value?.let { backendJson.encodeToString(ContextValue.serializer(), it) }
-                        } else latest.accepted,
-                        problem = accepted.reason ?: "Review this edit",
-                    ),
-                )
+            if (latest?.operation != operation || !latest.submitted) return@write null
+            val serverId = receipt.record?.id ?: row.id
+            val cached = if (serverId == row.id) latest else {
+                dao.deleteContext(account, row.id)
+                dao.record(account, serverId) ?: LocalContext(account, serverId)
             }
+            val reconciled = latest.reconcile(receipt, cached) { UUID.randomUUID().toString() }
+            dao.putContext(reconciled)
+            reconciled.id.takeIf { reconciled.operation != null && reconciled.problem == null }
         }
     }
 
@@ -239,7 +234,15 @@ internal class ButlerRepository(
         val records = session.authenticated(active, api::context)
         val messages = session.authenticated(active) { api.conversation(it) }
         write(active) { account ->
-            records.forEach { mergeContext(account, it) }
+            // A snapshot can observe a newly accepted add before the device has its receipt.
+            // Defer unknown records until the receipt can map the temporary ID to the server ID.
+            val awaitingAdd = dao.pending(account).any { it.submitted && it.outgoingChange()?.action == "add" }
+            for (record in records) {
+                val cached = dao.record(account, record.id)
+                if (cached != null || !awaitingAdd) {
+                    dao.putContext((cached ?: LocalContext(account, record.id)).withAccepted(record))
+                }
+            }
             // Only the response for a specific request can replace its provisional message.
             val provisional = dao.requests(account).filter {
                 it.status in unresolvedInteractionStates || it.status == "superseding"
@@ -247,18 +250,6 @@ internal class ButlerRepository(
             dao.putMessages(messages.filter { it.requestId !in provisional }.map { it.local(account) })
         }
         refreshErrors.value = refreshErrors.value - active.profile.id
-    }
-
-    /** Apply an accepted revision without undoing a newer revision or pending edit. */
-    private suspend fun mergeContext(account: String, record: ContextRecord, clear: Boolean = false) {
-        val row = dao.record(account, record.id) ?: LocalContext(account, record.id)
-        val updated = if (record.revision >= row.revision) {
-            row.copy(
-                revision = record.revision,
-                accepted = record.value?.let { backendJson.encodeToString(ContextValue.serializer(), it) },
-            )
-        } else row
-        dao.putContext(if (clear) updated.copy(operation = null, change = null, problem = null) else updated)
     }
 
     /** Translate one durable local state into an idempotent server operation. */

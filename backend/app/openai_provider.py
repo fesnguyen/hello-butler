@@ -5,7 +5,7 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Annotated, cast
 
-from openai import AsyncOpenAI
+from openai import APIStatusError, AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -24,13 +24,21 @@ class ContextProposal(BaseModel):
     depends_on: list[int] = Field(default_factory=list, max_length=12)
 
 
+class InteractionCapacityError(RuntimeError):
+    """Report provider input capacity without exposing provider error details."""
+
+
 class ButlerDecision(BaseModel):
     """Validate one provider result before processing can apply its proposals."""
 
     model_config = ConfigDict(extra="forbid")
     transcript: Reply | None = None
     proposals: list[ContextProposal | None] = Field(max_length=12)
-    response: Reply
+    response: Reply = Field(description="Reply used when every proposed change succeeds.")
+    independent_response: Reply | None = Field(
+        default=None,
+        description="Answer that remains true even if every proposed change fails.",
+    )
     clarification: Reply | None = None
 
 
@@ -87,24 +95,29 @@ def openai_decider(settings: Settings) -> DecideInteraction:
                     ],
                 }
             )
-        async with AsyncOpenAI(api_key=key, timeout=90, max_retries=0) as client:
-            result = await client.chat.completions.create(
-                model=model,
-                messages=messages,
-                modalities=["text"],
-                store=False,
-                tools=[
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": "butler_decision",
-                            "description": "Return a transcript, proposals and a reply.",
-                            "parameters": ButlerDecision.model_json_schema(),
-                        },
-                    }
-                ],
-                tool_choice={"type": "function", "function": {"name": "butler_decision"}},
-            )
+        try:
+            async with AsyncOpenAI(api_key=key, timeout=90, max_retries=0) as client:
+                result = await client.chat.completions.create(
+                    model=model,
+                    messages=messages,
+                    modalities=["text"],
+                    store=False,
+                    tools=[
+                        {
+                            "type": "function",
+                            "function": {
+                                "name": "butler_decision",
+                                "description": "Return a transcript, proposals and a reply.",
+                                "parameters": ButlerDecision.model_json_schema(),
+                            },
+                        }
+                    ],
+                    tool_choice={"type": "function", "function": {"name": "butler_decision"}},
+                )
+        except APIStatusError as exc:
+            if exc.code == "context_length_exceeded" or exc.status_code == 413:
+                raise InteractionCapacityError from exc
+            raise
         calls = result.choices[0].message.tool_calls if result.choices else None
         if not calls or len(calls) != 1:
             raise ValueError("Expected one Butler decision")

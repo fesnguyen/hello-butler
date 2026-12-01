@@ -106,9 +106,14 @@ async def test_one_decision_keeps_independent_changes_when_a_revision_goes_stale
                 "value": {{"category": "routine", "content": "I work from home Mondays."}}}}}},
                 {{"change": {{"action": "add",
                 "value": {{"category": "preference", "content": "I prefer tea."}}}}}},
-                {{"change": {{"action": "unknown"}}}}
+                {{"change": {{"action": "unknown"}}}},
+                {{"change": {{"action": "add",
+                "value": {{"category": "preference", "content": "I prefer cakes."}}}},
+                "depends_on": [0]}}
             ],
-            "response": "I saved all the changes."
+            "response": "I saved all the changes.",
+            "independent_response": "Monday comes before Friday.",
+            "clarification": "Which week did you mean?"
         }}''')
 
     await interaction_graph(database, settings, decide).ainvoke(state)
@@ -119,8 +124,16 @@ async def test_one_decision_keeps_independent_changes_when_a_revision_goes_stale
         "conflict",
         "accepted",
         "invalid",
+        "invalid",
     ]
-    assert result["messages"][-1]["text"] == "I saved 1 of 3 requested context changes."
+    reply = result["messages"][-1]["text"]
+    assert "Monday comes before Friday." in reply
+    assert "I saved all the changes" not in reply
+    assert "saved “I prefer tea.”" in reply
+    assert "“I work from home Mondays.” because the saved information changed" in reply
+    assert "details were unclear" in reply
+    assert "an earlier required change couldn't be made" in reply
+    assert reply.endswith("Which week did you mean?")
 
 
 @pytest.mark.asyncio
@@ -310,6 +323,115 @@ async def test_failed_attempt_retries_without_duplicating_canonical_text(client)
         ]
         replay = await client.post(path + "/retry", headers=headers, data={"expected_attempt": 1})
         assert replay.json() == resolved
+    finally:
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_text_and_talk_can_use_every_non_deleted_record(client):
+    """Give either input mode an unfiltered snapshot, including expired and future records."""
+    import io
+    import wave
+
+    headers = bearer(await register(client))
+    records = [{"category": "preference", "content": f"Tea blend {index}"} for index in range(25)]
+    records += [
+        {"category": "commitment", "content": f"Future {index}", "start_date": "2099-12-01"}
+        for index in range(17)
+    ]
+    records += [
+        {"category": "commitment", "content": "Past visit", "end_date": "2000-12-01"},
+        {"category": "preference", "content": "Deleted item"},
+    ]
+    for value in records:
+        saved = await client.put(
+            f"/account/context/mutations/{uuid4()}",
+            headers=headers,
+            json={"action": "add", "value": value},
+        )
+        assert saved.json()["outcome"] == "accepted"
+    record = saved.json()["record"]
+    removed = await client.put(
+        f"/account/context/mutations/{uuid4()}",
+        headers=headers,
+        json={
+            "action": "remove",
+            "record_id": record["id"],
+            "expected_revision": record["revision"],
+        },
+    )
+    assert removed.json()["outcome"] == "accepted"
+
+    async def decide(context, audio):
+        active = context.payload["applicable_context"]
+        additional = context.payload["additional_context"]
+        assert {record["value"]["content"] for record in active} == {
+            value["content"] for value in records[:25]
+        }
+        assert {record["value"]["content"] for record in additional} == {
+            value["content"] for value in records[25:-1]
+        }
+        assert [record["id"] for record in additional] == sorted(
+            record["id"] for record in additional
+        )
+        return parse_decision(
+            '{"transcript":"Which blend was that?", "proposals":[], "response":"Let me check."}'
+            if audio
+            else '{"proposals":[], "response":"Let me check."}'
+        )
+
+    stream = io.BytesIO()
+    with wave.open(stream, "wb") as capture:
+        capture.setparams((1, 2, 16000, 0, "NONE", ""))
+        capture.writeframes((400).to_bytes(2, "little") * 6400)
+
+    for voice in (False, True):
+        request_id = uuid4()
+        path = f"/account/interactions/{request_id}"
+        payload = {"timezone": "UTC"} if voice else {"timezone": "UTC", "text": "What did I like?"}
+        await client.put(
+            path,
+            headers=headers,
+            data=payload,
+            files={"audio": ("voice.wav", stream.getvalue(), "audio/wav")} if voice else None,
+        )
+        state = await next_attempt(database)
+        assert state and state["request_id"] == request_id
+        await interaction_graph(database, settings, decide).ainvoke(state)
+        result = (await client.get(path, headers=headers)).json()
+        assert result["status"] == "resolved"
+
+
+@pytest.mark.asyncio
+async def test_context_capacity_failure_is_reported_without_retrying_the_model(client):
+    """Expose a provider size rejection as a specific failed interaction."""
+    import asyncio
+
+    from app.butler_processing import process_interactions
+    from app.openai_provider import InteractionCapacityError
+
+    headers = bearer(await register(client))
+    path = f"/account/interactions/{uuid4()}"
+    await client.put(path, headers=headers, data={"timezone": "UTC", "text": "Use my context."})
+    calls = 0
+
+    async def decide(_context, _audio):
+        nonlocal calls
+        calls += 1
+        raise InteractionCapacityError
+
+    worker = asyncio.create_task(process_interactions(database, settings, decide))
+    try:
+        async with asyncio.timeout(8):
+            while True:
+                result = (await client.get(path, headers=headers)).json()
+                if result["status"] == "failed":
+                    break
+                await asyncio.sleep(0.05)
+        assert calls == 1
+        assert "exceed Butler's input capacity" in result["error"]
+        assert [message["author"] for message in result["messages"]] == ["user"]
     finally:
         worker.cancel()
         await asyncio.gather(worker, return_exceptions=True)

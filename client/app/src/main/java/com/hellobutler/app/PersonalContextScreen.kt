@@ -107,8 +107,10 @@ internal fun PersonalContextScreen(
                         if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Forest)
                         when {
                             row.problem != null -> TextButton(onClick = { conflict = row }) { Text("Resolve conflict") }
-                            row.operation != null -> Text("Pending sync", color = Amber)
-                            else -> TextButton(onClick = { editing = row }) { Text("Edit") }
+                            else -> {
+                                if (row.operation != null) Text("Pending sync", color = Amber)
+                                TextButton(onClick = { editing = row }) { Text("Edit") }
+                            }
                         }
                     }
                 }
@@ -290,11 +292,3 @@ private fun validateContext(value: ContextValue): String? {
     }
     return null
 }
-
-/** Read the accepted value without exposing an optimistic edit as accepted. */
-private fun LocalContext.acceptedValue(): ContextValue? =
-    accepted?.let { backendJson.decodeFromString(ContextValue.serializer(), it) }
-
-/** Read the draft and deletion intent kept for synchronization or conflict review. */
-private fun LocalContext.proposal(): ContextChange? =
-    change?.let { backendJson.decodeFromString(ContextChange.serializer(), it) }

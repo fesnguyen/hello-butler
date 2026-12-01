@@ -118,6 +118,30 @@ class SessionManagerTest {
     }
 
     @Test
+    fun pendingContextReceiptCannotBeAppliedAfterAnAccountSwitch() = runTest {
+        val manager = SessionManager(MemoryPreferences(), sessionScope(), TestApi())
+        val started = CompletableDeferred<Unit>()
+        val receipt = CompletableDeferred<ContextReceipt>()
+        manager.login("a", "password")
+        val first = manager.state.value as AppState.Active
+        val pending = async {
+            runCatching {
+                manager.authenticated(first) {
+                    started.complete(Unit)
+                    receipt.await()
+                }
+            }
+        }
+        started.await()
+        manager.logout()
+        manager.login("b", "password")
+        receipt.complete(ContextReceipt("accepted", ContextRecord("saved", 1, false)))
+
+        assertTrue(pending.await().exceptionOrNull() is CancellationException)
+        assertEquals("b", (manager.state.value as AppState.Active).profile.id)
+    }
+
+    @Test
     fun concurrentUnauthorizedRequestsUseOneInstalledReplacement() = runTest {
         val api = TestApi()
         val storage = MemoryPreferences()

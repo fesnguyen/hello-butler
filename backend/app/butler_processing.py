@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import re
 from datetime import datetime, timedelta
 from typing import Literal, NotRequired, TypedDict, cast
 from uuid import UUID
@@ -25,7 +24,7 @@ from app.context_builder import (
 from app.database import Database
 from app.interactions import append_message, message_from
 from app.models import Account, ConversationEntry, InteractionRequest, RefreshSession
-from app.openai_provider import ButlerDecision, DecideInteraction
+from app.openai_provider import ButlerDecision, DecideInteraction, InteractionCapacityError
 from app.personal_context import (
     ContextMutationResult,
     ContextRecord,
@@ -46,7 +45,7 @@ class ButlerProcessingState(TypedDict):
     attempt: int
     prepared: NotRequired[PreparedAIContext]
     audio: NotRequired[bytes | None]
-    revisions: NotRequired[dict[UUID, int]]
+    observed_context: NotRequired[dict[UUID, ContextRecord]]
     decision: NotRequired[ButlerDecision]
 
 
@@ -149,41 +148,13 @@ async def family_active(
 
 
 def select_context(
-    records: list[ContextRecord],
-    day: datetime,
-    text: str | None,
-    history: tuple[HistoryMessage, ...],
+    records: list[ContextRecord], day: datetime
 ) -> tuple[list[ContextRecord], list[ContextRecord]]:
-    """Prioritize matching records and keep references separate from active context."""
-    terms = {
-        word
-        for word in re.findall(
-            r"\w+", " ".join((text or "", *(item["text"] for item in history))).casefold()
-        )
-        if len(word) >= 3
-    }
-
-    def relevance(record: ContextRecord) -> tuple[int, int, UUID]:
-        words: set[str] = (
-            set(re.findall(r"\w+", record.value.content.casefold())) if record.value else set()
-        )
-        return len(terms & words), record.revision, record.id
-
-    active_records = resolve_applicable_context(records, day.date())
-    applicable = sorted(active_records, key=relevance, reverse=True)[:24]
-    active = {item.id for item in active_records}
-    baselines = {item.value.exception_to for item in applicable if item.value}
-    additional = [
-        item
-        for item in records
-        if item.id not in active
-        and (text is None or item.id in baselines or relevance(item)[0] > 0)
-    ]
-    return applicable, sorted(
-        additional,
-        key=lambda item: (item.id in baselines, relevance(item)),
-        reverse=True,
-    )[:16]
+    """Provide a stable account snapshot, separating applicability from editability."""
+    current = sorted((record for record in records if not record.deleted), key=lambda r: r.id)
+    applicable = resolve_applicable_context(current, day.date())
+    active_ids = {record.id for record in applicable}
+    return applicable, [record for record in current if record.id not in active_ids]
 
 
 async def prepare(
@@ -220,10 +191,8 @@ async def prepare(
         )
         timezone = ZoneInfo(row.timezone)
         local_now = instant.astimezone(timezone)
-        records = [
-            record for record in await load_context(session, account.id) if not record.deleted
-        ]
-        applicable, additional = select_context(records, local_now, row.input_text, history)
+        records = await load_context(session, account.id)
+        applicable, additional = select_context(records, local_now)
         clarification = await latest_clarification(session, row, cutoff)
         context = ButlerContext(
             local_now,
@@ -245,7 +214,7 @@ async def prepare(
         return {
             "prepared": prepared,
             "audio": row.audio,
-            "revisions": {record.id: record.revision for record in (*applicable, *additional)},
+            "observed_context": {record.id: record for record in (*applicable, *additional)},
         }
 
 
@@ -297,6 +266,8 @@ async def apply_outcomes(
             raise ValueError("Missing voice transcript")
 
         # 2. Apply independent proposals and keep rejected changes out of the accepted state.
+        observed = state.get("observed_context", {})
+        revisions = {key: record.revision for key, record in observed.items()}
         results: list[ContextMutationResult] = []
         for index, proposal in enumerate(decision.proposals):
             if proposal is None:
@@ -310,22 +281,12 @@ async def apply_outcomes(
                 )
             else:
                 result = await apply_context_mutation(
-                    session, account, proposal.change, observed_revisions=state.get("revisions", {})
+                    session, account, proposal.change, observed_revisions=revisions
                 )
             results.append(result)
 
         # 3. Report actual outcomes and remove raw voice bytes from the completed request.
-        accepted = sum(item.outcome == "accepted" for item in results)
-        response = decision.response
-        if 0 < accepted < len(results):
-            response = f"I saved {accepted} of {len(results)} requested context changes."
-        elif results and not accepted:
-            response = (
-                "I couldn't apply those context changes. "
-                "Please review the current values in Settings."
-            )
-        if decision.clarification:
-            response = f"{response} {decision.clarification}" if results else decision.clarification
+        response = interaction_reply(decision, results, observed)
         if row.medium == "audio" and decision.transcript is not None:
             await append_message(session, row, "user", decision.transcript, row.input_at)
         await append_message(session, row, "butler", response, now())
@@ -335,6 +296,50 @@ async def apply_outcomes(
             "awaiting_clarification": decision.clarification is not None,
         }
         await session.commit()
+
+
+def interaction_reply(
+    decision: ButlerDecision,
+    results: list[ContextMutationResult],
+    observed: dict[UUID, ContextRecord],
+) -> str:
+    """Compose a reply that keeps independent answers and describes any partial outcome."""
+    parts = [decision.independent_response] if decision.independent_response else []
+    if all(result.outcome == "accepted" for result in results):
+        parts.append(decision.response)
+    else:
+        for proposal, result in zip(decision.proposals, results, strict=True):
+            if proposal is None:
+                parts.append(
+                    "I couldn't apply one requested change because its details were unclear."
+                )
+                continue
+            change = proposal.change
+            original = observed.get(change.record_id) if change.record_id else None
+            value = result.record.value if result.outcome == "accepted" and result.record else None
+            value = value or change.value or (original.value if original else None)
+            text = " ".join(value.content.split()) if value else ""
+            label = (
+                f"“{text[:159]}{'…' if len(text) > 159 else ''}”" if text else "that information"
+            )
+            if result.outcome == "accepted":
+                verb = {"add": "saved", "update": "updated", "remove": "removed"}[change.action]
+                parts.append(f"I {verb} {label}.")
+                continue
+            verb = {"add": "save", "update": "update", "remove": "remove"}[change.action]
+            reason = {
+                "The record changed": "the saved information changed while I was working",
+                "The baseline changed": "the usual schedule changed while I was working",
+                "Unknown context target": "I couldn't find the saved information",
+                "Prerequisite was not accepted": "an earlier required change couldn't be made",
+                "Invalid occurrence baseline": "there was no matching usual schedule",
+                "Baseline is inactive on that date": "the usual schedule doesn't apply that day",
+                "This occurrence already has an exception": "that date already has an exception",
+            }.get(result.reason or "", "I couldn't verify the requested details")
+            parts.append(f"I couldn't {verb} {label} because {reason}.")
+    if decision.clarification:
+        parts.append(decision.clarification)
+    return " ".join(parts)
 
 
 def interaction_graph(database: Database, settings: Settings, decide: DecideInteraction):
@@ -387,6 +392,11 @@ async def process_interactions(
             await graph.ainvoke(state)  # pyright: ignore[reportUnknownMemberType]
         except Exception as exc:
             logger.warning("Interaction %s failed (%s)", state["request_id"], type(exc).__name__)
+            error = (
+                "Your saved context and this message exceed Butler's input capacity."
+                if isinstance(exc, InteractionCapacityError)
+                else "Butler could not complete this interaction. Try again."
+            )
             async with database.sessions() as session:
                 await session.execute(
                     update(InteractionRequest)
@@ -400,7 +410,7 @@ async def process_interactions(
                         status="failed",
                         audio=None,
                         lease_until=None,
-                        result={"error": "Butler could not complete this interaction. Try again."},
+                        result={"error": error},
                     )
                 )
                 await session.commit()
