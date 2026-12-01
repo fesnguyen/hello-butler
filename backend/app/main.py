@@ -71,3 +71,8 @@ async def ready() -> JSONResponse:
         )
 
     return JSONResponse(status_code=status.HTTP_200_OK, content={"status": "ready"})
+
+
+from app.auth import router  # noqa: E402
+
+app.include_router(router)

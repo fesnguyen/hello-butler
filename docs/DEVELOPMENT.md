@@ -48,6 +48,14 @@ Pop-Location
 
 Open a second terminal for `Invoke-RestMethod http://127.0.0.1:8001/health` and `Invoke-RestMethod http://127.0.0.1:8001/ready`. The first checks the process and the second checks its database and schema. Stop the dev stack with `docker compose -p hello-butler-dev --env-file .env.dev down` to retain data. Review every migration against an isolated database. Before running any migration, check the intended Compose project, host, database and role without printing credentials.
 
+Authentication foundation configuration is also explicit. `.env.dev` should contain
+`JWT_SECRET`, `JWT_ALGORITHM=HS256`, `JWT_ISSUER=hello-butler`,
+`JWT_AUDIENCE=hello-butler-api`, `ACCESS_TOKEN_MINUTES=15`, and
+`REFRESH_SESSION_DAYS=30`. Use a private development JWT secret; do not commit one.
+Google sign-in remains optional locally. Set `GOOGLE_OAUTH_CLIENT_ID` only to the
+configured Web OAuth client audience, and pass the same value to Android as
+`GOOGLE_SERVER_CLIENT_ID`. Email registration and sign-in do not require Google configuration.
+
 Use `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` from `backend/`. Run the slice’s configured automated checks and relevant device scenarios. Commit the lockfile with intentional dependency changes. Generate an independent development signing secret, for example with `uv run python -c "import secrets; print(secrets.token_urlsafe(32))"` when alone in a private terminal. Save it in the local env file and keep it out of logs, shell transcripts and commits.
 
 ## VS Code debugging

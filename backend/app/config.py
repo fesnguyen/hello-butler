@@ -16,6 +16,13 @@ class Settings(BaseSettings):
     postgres_user: str = Field(min_length=1)
     postgres_password: str = Field(min_length=1)
     postgres_host_port: int = Field(gt=0, lt=65536)
+    jwt_secret: str = "development-only-secret-change-before-production"
+    jwt_algorithm: str = "HS256"
+    jwt_issuer: str = "hello-butler"
+    jwt_audience: str = "hello-butler-api"
+    access_token_minutes: int = Field(default=15, gt=0)
+    refresh_session_days: int = Field(default=30, gt=0)
+    google_oauth_client_id: str = ""
 
     @model_validator(mode="after")
     def validate_foundation_settings(self) -> "Settings":

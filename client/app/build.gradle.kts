@@ -9,14 +9,7 @@ val backendBaseUrl = providers.gradleProperty("BACKEND_BASE_URL")
     .orElse("http://10.0.2.2:8001/")
     .get()
 require(backendBaseUrl.endsWith("/")) { "BACKEND_BASE_URL must end with /" }
-
-androidComponents {
-    onVariants { variant ->
-        if (variant.buildType == "release" && !backendBaseUrl.startsWith("https://")) {
-            throw GradleException("Release builds require an explicit HTTPS BACKEND_BASE_URL")
-        }
-    }
-}
+val googleServerClientId = providers.gradleProperty("GOOGLE_SERVER_CLIENT_ID").orElse("").get()
 
 android {
     namespace = "com.hellobutler.app"
@@ -30,6 +23,17 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("String", "BACKEND_BASE_URL", "\"$backendBaseUrl\"")
+        buildConfigField("String", "GOOGLE_SERVER_CLIENT_ID", "\"$googleServerClientId\"")
+    }
+
+    tasks.configureEach {
+        if (name.contains("Release", ignoreCase = true) || name.contains("Bundle", ignoreCase = true)) {
+            doFirst {
+                if (!backendBaseUrl.startsWith("https://")) {
+                    throw GradleException("Release builds require an explicit HTTPS BACKEND_BASE_URL")
+                }
+            }
+        }
     }
 
     buildFeatures {
@@ -57,9 +61,14 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.02.00"))
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("androidx.credentials:credentials:1.5.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.5.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
     implementation("com.squareup.retrofit2:retrofit:2.11.0")
     implementation("com.squareup.retrofit2:converter-kotlinx-serialization:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
