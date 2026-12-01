@@ -1,6 +1,8 @@
 """Environment configuration for the foundation backend."""
 
-from pydantic import Field, model_validator
+from typing import Literal
+
+from pydantic import Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
@@ -8,7 +10,7 @@ from sqlalchemy.engine import make_url
 class Settings(BaseSettings):
     """Validated backend settings loaded from explicitly exported environment variables."""
 
-    model_config = SettingsConfigDict(extra="ignore")
+    model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
 
     app_env: str = Field(min_length=1)
     database_url: str = Field(min_length=1)
@@ -16,9 +18,29 @@ class Settings(BaseSettings):
     postgres_user: str = Field(min_length=1)
     postgres_password: str = Field(min_length=1)
     postgres_host_port: int = Field(gt=0, lt=65536)
+    jwt_secret: SecretStr
+    jwt_algorithm: Literal["HS256", "HS384", "HS512"] = "HS256"
+    jwt_issuer: str = "hello-butler"
+    jwt_audience: str = "hello-butler-api"
+    access_token_minutes: int = Field(default=15, gt=0)
+    refresh_session_days: int = Field(default=30, gt=0)
+    google_oauth_client_id: str = ""
+
+    @field_validator("jwt_secret")
+    @classmethod
+    def validate_jwt_secret(cls, secret: SecretStr) -> SecretStr:
+        """Reject missing-strength keys and the documented development placeholders."""
+        value = secret.get_secret_value()
+        normalized = value.strip().lower()
+        if len(value.strip().encode("utf-8")) < 32 or normalized.startswith(
+            ("replace-with-", "development-only-secret", "change-me", "changeme")
+        ):
+            raise ValueError("JWT_SECRET must be a private signing key of at least 32 bytes")
+        return secret
 
     @model_validator(mode="after")
     def validate_foundation_settings(self) -> "Settings":
+        """Keep this milestone connected to the isolated development database."""
         if self.app_env != "development":
             raise ValueError("foundation backend requires APP_ENV=development")
         if not self.database_url.startswith("postgresql+asyncpg://"):
@@ -37,3 +59,15 @@ class Settings(BaseSettings):
         if self.postgres_db != "hello_butler_dev":
             raise ValueError("POSTGRES_DB must be hello_butler_dev")
         return self
+
+
+def load_settings() -> Settings:
+    """Fail startup with field names while keeping configuration values out of errors."""
+    try:
+        return Settings()  # type: ignore[call-arg]
+    except ValidationError as exc:
+        fields = ", ".join(
+            ".".join(map(str, error["loc"])) or "configuration"
+            for error in exc.errors(include_input=False, include_context=False)
+        )
+        raise RuntimeError(f"Invalid foundation environment configuration: {fields}") from None

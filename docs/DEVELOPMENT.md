@@ -15,7 +15,7 @@ Use root `.env.example` as a template of names and placeholders. Copy it to a pr
 | Compose: `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Required per environment. Use a distinct database name, role and generated password for every environment. |
 | Compose: `POSTGRES_HOST_PORT` | Development defaults to loopback port 5433. Production uses the private Compose network and does not need to publish PostgreSQL. |
 | Backend: `APP_ENV`, `DATABASE_URL` | Explicit environment and SQLAlchemy async URL required. A host dev process uses `127.0.0.1:5433`; a Compose backend uses `postgres:5432`. Percent-encode credentials in the URL if necessary. |
-| Authentication: `JWT_SECRET`, `JWT_ALGORITHM`, `JWT_ISSUER`, `JWT_AUDIENCE`, `ACCESS_TOKEN_MINUTES`, `REFRESH_SESSION_DAYS` | Secret required once authentication is active, at least 32 random bytes. Defaults HS256, `hello-butler`, `hello-butler-api`, 15 and 30 respectively. Separate signing keys per environment. |
+| Authentication: `JWT_SECRET`, `JWT_ALGORITHM`, `JWT_ISSUER`, `JWT_AUDIENCE`, `ACCESS_TOKEN_MINUTES`, `REFRESH_SESSION_DAYS` | A private secret of at least 32 random bytes is required at startup. The template placeholder is rejected. Defaults HS256, `hello-butler`, `hello-butler-api`, 15 and 30 respectively. Separate signing keys per environment. |
 | Authentication: `GOOGLE_OAUTH_CLIENT_ID` | Web OAuth client ID required when Google sign-in is enabled. Development can omit Google setup when verifying unrelated features. |
 | Butler: `OPENAI_API_KEY`, `OPENAI_MODEL`, `BUTLER_AUDIO_MODEL` | Server secret and explicit text model required for live AI. Configure voice-capable input model when Talk requires it. No provider credentials on Android. Select and validate supported model IDs during feature implementation. |
 | Butler recent history: `BUTLER_HISTORY_WINDOW_MINUTES`, `BUTLER_HISTORY_LIMIT` | Optional backend overrides. Defaults are 30 minutes and six individual messages. These settings only affect [recent messages supplied to the AI](project_design/TECHNICAL_DESIGN.md#recent-conversation-selection). |
@@ -47,6 +47,16 @@ Pop-Location
 ~~~
 
 Open a second terminal for `Invoke-RestMethod http://127.0.0.1:8001/health` and `Invoke-RestMethod http://127.0.0.1:8001/ready`. The first checks the process and the second checks its database and schema. Stop the dev stack with `docker compose -p hello-butler-dev --env-file .env.dev down` to retain data. Review every migration against an isolated database. Before running any migration, check the intended Compose project, host, database and role without printing credentials.
+
+Authentication foundation configuration is also explicit. `.env.dev` should contain
+`JWT_SECRET`, `JWT_ALGORITHM=HS256`, `JWT_ISSUER=hello-butler`,
+`JWT_AUDIENCE=hello-butler-api`, `ACCESS_TOKEN_MINUTES=15`, and
+`REFRESH_SESSION_DAYS=30`. Use a private development JWT secret; do not commit one.
+Google sign-in remains optional locally. Set `GOOGLE_OAUTH_CLIENT_ID` only to the
+configured Web OAuth client audience, and pass the same value to Android as
+`GOOGLE_SERVER_CLIENT_ID`. Email registration and sign-in do not require Google configuration.
+
+Run auth integration tests against a disposable PostgreSQL instance using the `hello_butler_test` role on a dedicated loopback port other than 5433. Migrate the test database first. Set `HELLO_BUTLER_AUTH_TEST_POSTGRES_PORT` to that same port in its isolated env file, then run `uv run --locked --env-file <test-env-file> pytest` from `backend/`.
 
 Use `uv run ruff check .`, `uv run ruff format --check .` and `uv run pyright` from `backend/`. Run the slice’s configured automated checks and relevant device scenarios. Commit the lockfile with intentional dependency changes. Generate an independent development signing secret, for example with `uv run python -c "import secrets; print(secrets.token_urlsafe(32))"` when alone in a private terminal. Save it in the local env file and keep it out of logs, shell transcripts and commits.
 

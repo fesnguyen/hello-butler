@@ -1,3 +1,4 @@
+// Gates navigation on the application session and hosts the Compose screens.
 package com.hellobutler.app
 
 import android.os.Bundle
@@ -7,135 +8,104 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 
-private val Forest = Color(0xFF285E4B)
-private val Cream = Color(0xFFF8F6EF)
-private val Ink = Color(0xFF17201D)
-private val Amber = Color(0xFFC6843B)
-private val Error = Color(0xFFA93D3D)
-
+/** Shows exactly one public or account-owned navigation surface. */
 class MainActivity : ComponentActivity() {
+    /** Reuse the process session when Android recreates this activity. */
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val session = (application as HelloButlerApplication).session
+        val googleSignIn = GoogleSignInManager(this)
         enableEdgeToEdge()
         setContent {
             HelloButlerTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Cream) {
-                    ConnectivityScreen()
+                    val state by session.state.collectAsState()
+                    Surface(
+                        modifier = Modifier.safeDrawingPadding(),
+                        color = Cream,
+                    ) {
+                        when (val current = state) {
+                            AppState.Restoring -> RestoringScreen()
+                            AppState.RestoreUnavailable -> RestoreUnavailableScreen(
+                                onRetry = session::reconnect,
+                                onSignOut = session::logout,
+                            )
+                            AppState.SignedOut, AppState.Authenticating -> AuthenticationScreen(
+                                session = session,
+                                googleSignIn = googleSignIn,
+                                authenticating = current == AppState.Authenticating,
+                            )
+                            is AppState.Active -> key(current.generation) {
+                                var showSettings by rememberSaveable { mutableStateOf(false) }
+                                if (showSettings) {
+                                    SettingsScreen(session, current.profile) { showSettings = false }
+                                } else {
+                                    HomeScreen(
+                                        profile = current.profile,
+                                        offline = current.offline,
+                                        onSettings = { showSettings = true },
+                                        onRetry = session::reconnect,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 }
 
+/** Keep the public gate visible until the cached session has been checked. */
 @Composable
-private fun HelloButlerTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = MaterialTheme.colorScheme.copy(
-            primary = Forest,
-            onPrimary = Color.White,
-            surface = Color(0xFFFFFDF7),
-            onSurface = Ink,
-            error = Error,
-        ),
-        content = content,
-    )
-}
-
-@Composable
-private fun ConnectivityScreen(viewModel: ConnectivityViewModel = viewModel()) {
-    val state by viewModel.state.collectAsState()
-
+private fun RestoringScreen() {
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+        modifier = Modifier.fillMaxSize().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        IdentityMark(height = 140)
         Text(
-            text = "Hello Butler",
-            color = Ink,
+            "Restoring session...",
             fontFamily = FontFamily.Serif,
-            fontWeight = FontWeight.Medium,
-            fontSize = 38.sp,
-            lineHeight = 44.sp,
+            fontSize = 26.sp,
+            color = Ink,
+            modifier = Modifier.padding(top = 16.dp),
         )
-        Text(
-            text = "Project Foundation",
-            color = Forest,
-            fontSize = 16.sp,
-            modifier = Modifier.padding(top = 4.dp, bottom = 24.dp),
-        )
-
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFDF7)),
-        ) {
-            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                ResultRow(label = "Backend connection", state = state)
-                DatabaseRow(state = state)
-                Button(
-                    onClick = viewModel::check,
-                    enabled = state !is ConnectivityState.Loading &&
-                        state !is ConnectivityState.Retrying,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Forest),
-                ) {
-                    Text("Check again")
-                }
-            }
-        }
+        CircularProgressIndicator(color = Forest, modifier = Modifier.padding(top = 20.dp))
     }
 }
 
+/** Offer recovery when the stored account cannot yet be shown or revalidated. */
 @Composable
-private fun ResultRow(label: String, state: ConnectivityState) {
-    val (text, color) = when (state) {
-        ConnectivityState.Loading, ConnectivityState.Retrying -> "Checking..." to Amber
-        ConnectivityState.ConnectedReady, ConnectivityState.ConnectedNotReady -> "Connected" to Forest
-        ConnectivityState.Unavailable -> "Unavailable" to Error
-    }
-    Column {
-        Text(label, color = Ink, fontSize = 14.sp)
-        Text(text, color = color, fontSize = 21.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun DatabaseRow(state: ConnectivityState) {
-    val (text, color) = when (state) {
-        ConnectivityState.Loading, ConnectivityState.Retrying -> "Checking..." to Amber
-        ConnectivityState.ConnectedReady -> "Ready" to Forest
-        ConnectivityState.ConnectedNotReady -> "Not Ready" to Error
-        ConnectivityState.Unavailable -> "Unknown" to Ink
-    }
-    Column {
-        Text("Database readiness", color = Ink, fontSize = 14.sp)
-        Text(text, color = color, fontSize = 21.sp, fontWeight = FontWeight.Medium)
+private fun RestoreUnavailableScreen(onRetry: () -> Unit, onSignOut: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        IdentityMark(height = 140)
+        Text("Connect to restore your session.", color = Ink)
+        TextButton(onClick = onRetry) { Text("Retry connection") }
+        TextButton(onClick = onSignOut) { Text("Sign out") }
     }
 }

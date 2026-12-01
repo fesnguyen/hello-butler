@@ -65,6 +65,10 @@ flowchart TD
 
 Use primary container `#D6EEE1` with ink `#12392D`, secondary `#66583F` and container `#E9DCC6`, surface `#FFFDF7`, surface variant `#E9ECE6`, and outlines `#747B75` and `#D4D8D2`. Use white on Forest. Authentication uses a 24 dp side gutter, 28 dp card radius and 20 dp inner padding, with Google above the email form. Use rounded outlined fields and a full-width Forest primary button. Settings keeps the same field hierarchy and clear screen-level Save. Event cards place time beside title and status, and use a dedicated editor for deliberate changes.
 
+## Butler identity
+
+Preserve the original Butler artwork in `client/app/src/main/res/drawable-nodpi/butler_identity.webp`. Use it for the authentication Butler mark and reuse it on other identity surfaces when specified. The launcher uses `@mipmap/ic_launcher`, the original 18% inset foreground and background `#0D1423`. Keep this identity artwork distinct from the Cream Forest application palette. Reuse the asset rather than recreating or recoloring it; do not restore historical application logic or widget layouts.
+
 ## Shared state patterns
 
 - Show initial Loading when there is no usable content. Refresh existing content in place. Display a distinct empty state after loading and offer the feature's next valid action.
