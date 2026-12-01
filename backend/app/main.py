@@ -14,6 +14,7 @@ from alembic.script import ScriptDirectory
 from app.auth import router
 from app.config import load_settings
 from app.database import Database
+from app.personal_context import router as context_router
 
 settings = load_settings()
 database = Database(settings.database_url)
@@ -33,6 +34,7 @@ app = FastAPI(title="Hello Butler", lifespan=lifespan)
 app.state.settings = settings
 app.state.database = database
 app.include_router(router)
+app.include_router(context_router)
 
 
 @app.exception_handler(RequestValidationError)

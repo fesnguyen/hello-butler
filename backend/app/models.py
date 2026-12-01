@@ -1,9 +1,19 @@
 """Account and session persistence models."""
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -62,3 +72,84 @@ class RefreshSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     account: Mapped[Account] = relationship(back_populates="sessions")
+
+
+class PersonalContext(Base):
+    """Keep an account's accepted context revision and any occurrence exception."""
+
+    __tablename__ = "personal_context"
+    __table_args__ = (
+        Index(
+            "ix_context_occurrence",
+            "account_id",
+            "exception_to",
+            "occurrence_date",
+            unique=True,
+            postgresql_where=text("NOT deleted AND exception_to IS NOT NULL"),
+        ),
+    )
+    account_id: Mapped[UUID] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    revision: Mapped[int]
+    deleted: Mapped[bool]
+    value: Mapped[dict[str, object]] = mapped_column(JSON)
+    exception_to: Mapped[UUID | None]
+    occurrence_date: Mapped[date | None]
+
+
+class ContextMutationReceipt(Base):
+    """Return the original outcome when Android replays a direct mutation."""
+
+    __tablename__ = "context_mutation_receipts"
+    account_id: Mapped[UUID] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict[str, object]] = mapped_column(JSON)
+
+
+class InteractionRequest(Base):
+    """Persist canonical input references and ownership of each processing attempt."""
+
+    __tablename__ = "interaction_requests"
+    __table_args__ = (Index("ix_interaction_queue", "status", "created_at"),)
+    account_id: Mapped[UUID] = mapped_column(
+        ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    session_family_id: Mapped[UUID]
+    medium: Mapped[str] = mapped_column(String(8))
+    status: Mapped[str] = mapped_column(String(16))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    timezone: Mapped[str] = mapped_column(String(80))
+    input_text: Mapped[str | None]
+    audio: Mapped[bytes | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    input_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempt: Mapped[int]
+    result: Mapped[dict[str, object] | None] = mapped_column(JSON(none_as_null=True))
+
+
+class ConversationEntry(Base):
+    """Store the user's original text or transcript and the actual Butler reply."""
+
+    __tablename__ = "conversation_entries"
+    __table_args__ = (
+        UniqueConstraint("account_id", "request_id", "author"),
+        Index("ix_conversation_timeline", "account_id", "created_at", "id"),
+        ForeignKeyConstraint(
+            ("account_id", "request_id"),
+            ("interaction_requests.account_id", "interaction_requests.id"),
+            ondelete="CASCADE",
+        ),
+    )
+    account_id: Mapped[UUID] = mapped_column(primary_key=True)
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    request_id: Mapped[UUID]
+    author: Mapped[str] = mapped_column(String(8))
+    text: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

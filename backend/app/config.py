@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     access_token_minutes: int = Field(default=15, gt=0)
     refresh_session_days: int = Field(default=30, gt=0)
     google_oauth_client_id: str = ""
+    openai_api_key: SecretStr | None = None
+    openai_model: str = ""
+    butler_audio_model: str = ""
+    butler_history_window_minutes: int = Field(default=30, ge=1)
+    butler_history_limit: int = Field(default=6, ge=1)
 
     @field_validator("jwt_secret")
     @classmethod
