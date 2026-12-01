@@ -1,27 +1,19 @@
 """FastAPI application entry point for the Hello Butler foundation."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, status
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from app.config import Settings
+from app.auth import router
+from app.config import load_settings
 from app.database import Database
-
-
-def load_settings() -> Settings:
-    """Load and validate explicitly selected development configuration."""
-
-    try:
-        return Settings()  # type: ignore[call-arg]
-    except ValidationError as exc:
-        raise RuntimeError("Invalid foundation environment configuration") from exc
-
 
 settings = load_settings()
 database = Database(settings.database_url)
@@ -38,6 +30,22 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Hello Butler", lifespan=lifespan)
+app.state.settings = settings
+app.state.database = database
+app.include_router(router)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, error: RequestValidationError) -> JSONResponse:
+    """Report invalid fields without echoing submitted credentials or request bodies."""
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={
+            "detail": [
+                {key: issue[key] for key in ("loc", "type", "msg")} for issue in error.errors()
+            ],
+        },
+    )
 
 
 @app.get("/health")
@@ -57,7 +65,7 @@ async def ready() -> JSONResponse:
             result = await connection.execute(text("SELECT version_num FROM alembic_version"))
             current = result.scalar_one_or_none()
 
-        alembic_config = Config(str(__file__).replace("app/main.py", "alembic.ini"))
+        alembic_config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
         expected = ScriptDirectory.from_config(alembic_config).get_current_head()
         if current != expected:
             return JSONResponse(
@@ -71,8 +79,3 @@ async def ready() -> JSONResponse:
         )
 
     return JSONResponse(status_code=status.HTTP_200_OK, content={"status": "ready"})
-
-
-from app.auth import router  # noqa: E402
-
-app.include_router(router)

@@ -1,263 +1,317 @@
+// Owns account identity, encrypted credentials and the lifetime of authenticated requests.
 package com.hellobutler.app
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import androidx.annotation.MainThread
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
+import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
-import retrofit2.Retrofit
-import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.io.IOException
+import java.util.UUID
 
+/** Determines whether the app may show private content and which sign-in owns it. */
 sealed interface AppState {
     data object Restoring : AppState
     data object SignedOut : AppState
     data object Authenticating : AppState
-    data class SignedIn(val profile: ProfileResponse) : AppState
-    data class Offline(val profile: ProfileResponse) : AppState
+    data object RestoreUnavailable : AppState
+    data class Active(val profile: ProfileResponse, val generation: String, val offline: Boolean) :
+        AppState
 }
 
-/** Owns the one active account session and account-scoped private state. */
-class SessionManager(context: Context) {
-    private val appContext = context.applicationContext
-    private val masterKey = MasterKey.Builder(appContext)
-        .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-        .build()
-    private val securePreferences = EncryptedSharedPreferences.create(
-        appContext,
-        "hello_butler_secure_session",
-        masterKey,
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-    )
-    private val json = Json { ignoreUnknownKeys = true }
-    private val api: BackendApi = createApi()
-    private val refreshMutex = Mutex()
-    private var accessToken: String? = null
-    private var sessionGeneration = 0L
+/** Coordinates all account work on the main thread for the life of the application. */
+@MainThread
+class SessionManager internal constructor(
+    private val securePreferences: SharedPreferences,
+    private val scope: CoroutineScope,
+    private val api: BackendApi,
+) {
+    /** Connect the process session to Keystore-backed storage and the app's backend. */
+    constructor(context: Context, scope: CoroutineScope) :
+        this(encryptedSessionPreferences(context), scope, backendApi)
 
+    private data class Owner(val generation: String, val accountId: String?)
+    private var owner = Owner(UUID.randomUUID().toString(), null)
+    private var accessToken: String? = null
+    private var refreshInFlight: Deferred<String>? = null
+    private var expiryJob: Job? = null
     private val _state = MutableStateFlow<AppState>(AppState.Restoring)
-    val state: StateFlow<AppState> = _state.asStateFlow()
+    val state = _state.asStateFlow()
 
     init {
-        restore()
+        val accountId = securePreferences.getString(KEY_ACCOUNT_ID, null)
+        if (accountId.isNullOrBlank() || refreshToken() == null) {
+            clearSession()
+        } else {
+            owner = owner.copy(accountId = accountId)
+            reconnect()
+        }
     }
 
-    fun restore() {
-        val refreshToken = securePreferences.getString(KEY_REFRESH_TOKEN, null)
-        val profile = readCachedProfile()
-        if (refreshToken == null) {
-            sessionGeneration++
-            _state.value = AppState.SignedOut
-            return
+    /** Revalidate an offline or unresolved session when connectivity returns or the user retries. */
+    fun reconnect() {
+        val current = _state.value
+        if (current is AppState.Active && !current.offline) return
+        if (refreshInFlight != null || owner.accountId == null) return
+        val original = owner
+        scope.launch {
+            try {
+                refresh(original, accessToken)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (original == owner && _state.value == AppState.Restoring) {
+                    _state.value = AppState.RestoreUnavailable
+                }
+                if (error !is IOException && error !is HttpException) {
+                    Log.w(TAG, "Session revalidation failed: ${error.javaClass.simpleName}")
+                }
+            }
+        }
+    }
+
+    /** Create the email account and open its private session. */
+    suspend fun register(email: String, password: String) = authenticate {
+        api.register(EmailRequest(email.trim(), password))
+    }
+
+    /** Open a private session with existing email credentials. */
+    suspend fun login(email: String, password: String) = authenticate {
+        api.login(EmailRequest(email.trim(), password))
+    }
+
+    /** Reserve the auth session through Google selection and exchange a selected proof. */
+    suspend fun google(pickIdToken: suspend () -> String?) = authenticate {
+        pickIdToken()?.let { api.google(GoogleRequest(it)) }
+    }
+
+    /** Load the accepted Settings profile using the captured account's credential. */
+    suspend fun profile(): ProfileResponse = useProfile { api.getProfile(it) }
+
+    /** Write the display name against the version the user edited. */
+    suspend fun updateProfile(profileVersion: Int, displayName: String?): ProfileResponse =
+        useProfile {
+            api.updateProfile(it, ProfileUpdate(displayName?.trim()?.ifBlank { null }, profileVersion))
         }
 
-        _state.value = AppState.Restoring
-        sessionGeneration++
-        val generation = sessionGeneration
-        kotlinx.coroutines.MainScope().launch {
+    /** Hide private data now and let the application finish best-effort server revocation. */
+    fun logout() {
+        val token = refreshToken()
+        clearSession()
+        if (token != null) scope.launch {
             try {
-                val refreshed = refresh(refreshToken)
-                if (generation != sessionGeneration) return@launch
-                installSession(refreshed, generation)
-            } catch (error: HttpException) {
-                if (generation == sessionGeneration) {
-                    if (error.code() == 401) clearSession()
-                    else if (profile != null) _state.value = AppState.Offline(profile)
-                    else _state.value = AppState.SignedOut
-                }
+                api.logout(RefreshRequest(token))
             } catch (_: IOException) {
-                if (generation == sessionGeneration && profile != null) {
-                    _state.value = AppState.Offline(profile)
-                } else if (generation == sessionGeneration) {
-                    _state.value = AppState.SignedOut
-                }
+                // Offline sign-out is local even when server revocation cannot be confirmed.
+            } catch (_: HttpException) {
+                Log.w(TAG, "Server sign-out could not be confirmed")
             }
         }
     }
 
-    suspend fun register(email: String, password: String) {
-        submitRegistration(AppState.Authenticating) {
-            api.register(EmailRequest(email.trim().lowercase(), password))
+    /** Gate auth submissions and install credentials only for the attempt still in charge. */
+    private suspend fun authenticate(submit: suspend () -> SessionResponse?) {
+        if (_state.value != AppState.SignedOut) return
+        val original = Owner(UUID.randomUUID().toString(), null)
+        owner = original
+        _state.value = AppState.Authenticating
+        try {
+            val session = submit()
+            requireOwner(original)
+            if (session == null) clearSession() else installSession(session)
+        } catch (error: Exception) {
+            requireOwner(original)
+            clearSession()
+            throw error
         }
     }
 
-    suspend fun login(email: String, password: String) {
-        submitAuthentication(AppState.Authenticating) {
-            api.login(LoginRequest(email.trim().lowercase(), password))
+    /** Retry one unauthorized request, then apply only current-account profile results. */
+    private suspend fun useProfile(
+        request: suspend (authorization: String) -> ProfileResponse,
+    ): ProfileResponse {
+        // 1. Capture ownership before any network call, including an offline recovery refresh.
+        val original = owner
+        if (_state.value !is AppState.Active) throw CancellationException("Account session ended")
+        try {
+            val token = accessToken ?: refresh(original, rejectedToken = null)
+            requireOwner(original)
+
+            // 2. Another caller may have rotated the rejected credential already.
+            val profile = try {
+                request("Bearer $token")
+            } catch (error: HttpException) {
+                requireOwner(original)
+                if (error.code() != 401) throw error
+                val replacement = refresh(original, rejectedToken = token)
+                requireOwner(original)
+                request("Bearer $replacement")
+            }
+
+            // 3. A slow read may arrive after a newer accepted write for this same account.
+            requireOwner(original)
+            check(profile.id == original.accountId) { "Profile account mismatch" }
+            publishProfile(profile)
+            return profile
+        } catch (error: Exception) {
+            requireOwner(original)
+            throw error
         }
     }
 
-    suspend fun google(idToken: String) {
-        submitAuthentication(AppState.Authenticating) {
-            api.google(GoogleRequest(idToken))
-        }
-    }
+    /** Share rotation and credential installation across callers of the same active session. */
+    private suspend fun refresh(original: Owner, rejectedToken: String?): String {
+        // 1. Reject stale callers before inspecting or reusing the current credential.
+        requireOwner(original)
+        accessToken?.takeIf { it != rejectedToken }?.let { return it }
+        refreshInFlight?.let { return it.await().also { requireOwner(original) } }
+        val token = checkNotNull(refreshToken()) { "No active refresh credential" }
 
-    suspend fun profile(): ProfileResponse {
-        val token = accessToken ?: throw IOException("No active access session")
-        val profile = try {
-            api.getProfile("Bearer $token")
-        } catch (error: HttpException) {
-            if (error.code() != 401) throw error
-            val replacement = refreshCurrentSession(token) ?: throw error
-            api.getProfile("Bearer $replacement")
-        }
-        if (_state.value is AppState.SignedIn || _state.value is AppState.Offline) {
-            cacheProfile(profile)
-            _state.value = AppState.SignedIn(profile)
-        }
-        return profile
-    }
-
-    suspend fun updateProfile(profileVersion: Int, displayName: String?): ProfileResponse {
-        val token = accessToken ?: throw IOException("No active access session")
-        val request = ProfileUpdate(displayName?.trim()?.ifBlank { null }, profileVersion)
-        val profile = try {
-            api.updateProfile("Bearer $token", request)
-        } catch (error: HttpException) {
-            if (error.code() != 401) throw error
-            val replacement = refreshCurrentSession(token) ?: throw error
-            api.updateProfile("Bearer $replacement", request)
-        }
-        cacheProfile(profile)
-        _state.value = AppState.SignedIn(profile)
-        return profile
-    }
-
-    suspend fun logout() {
-        val refreshToken = securePreferences.getString(KEY_REFRESH_TOKEN, null)
-        sessionGeneration++
-        accessToken = null
-        clearStoredSession()
-        _state.value = AppState.SignedOut
-        if (refreshToken != null) {
+        // 2. Keep rotation alive when a screen leaves while the server is replacing its token.
+        val refresh = scope.async(start = CoroutineStart.LAZY) {
             try {
-                api.logout(RefreshRequest(refreshToken))
-            } catch (_: Exception) {
-                // Local sign-out succeeds even when server revocation cannot be confirmed.
-            }
-        }
-    }
-
-    suspend fun refresh(refreshToken: String): SessionResponse {
-        return refreshMutex.withLock {
-            val currentRefreshToken =
-                securePreferences.getString(KEY_REFRESH_TOKEN, null) ?: refreshToken
-            api.refresh(RefreshRequest(currentRefreshToken))
-        }
-    }
-
-    private suspend fun refreshCurrentSession(oldAccessToken: String): String? {
-        return refreshMutex.withLock {
-            if (accessToken != null && accessToken != oldAccessToken) {
-                accessToken
-            } else {
-                val refreshToken =
-                    securePreferences.getString(KEY_REFRESH_TOKEN, null) ?: return@withLock null
-                try {
-                    val refreshed = api.refresh(RefreshRequest(refreshToken))
-                    installSession(refreshed, sessionGeneration)
-                    refreshed.accessToken
-                } catch (_: Exception) {
-                    clearSession()
-                    null
+                val response = api.refresh(RefreshRequest(token))
+                requireOwner(original)
+                check(response.profile.id == original.accountId) { "Refresh account mismatch" }
+                installSession(response)
+                response.accessToken
+            } catch (error: Exception) {
+                // 3. Only the original session may lose access or fall back to its cache.
+                requireOwner(original)
+                when {
+                    error is CancellationException -> throw error
+                    error is HttpException && error.code() == 401 -> clearSession()
+                    error is IOException || (error is HttpException && error.code() in 500..599) ->
+                        enterOffline(original)
                 }
+                throw error
+            } finally {
+                if (original == owner) refreshInFlight = null
             }
         }
+        refreshInFlight = refresh
+        return refresh.await().also { requireOwner(original) }
     }
 
-    private suspend fun submitRegistration(
-        pendingState: AppState,
-        submit: suspend () -> SessionResponse,
-    ) {
-        _state.value = pendingState
-        val generation = ++sessionGeneration
-        try {
-            val session = submit()
-            if (generation == sessionGeneration) installSession(session, generation)
-        } catch (error: Exception) {
-            if (generation == sessionGeneration) _state.value = AppState.SignedOut
-            throw error
+    /** Expose cached private data only while the server-issued lifetime and ownership match. */
+    private fun enterOffline(original: Owner) {
+        accessToken = null
+        val expiry = securePreferences.getLong(KEY_REFRESH_EXPIRY, 0)
+        val profile = readCachedProfile()?.takeIf { it.id == original.accountId }
+        when {
+            expiry != 0L && expiry <= nowSeconds() -> clearSession()
+            expiry > nowSeconds() && profile != null -> {
+                _state.value = AppState.Active(profile, original.generation, offline = true)
+                scheduleExpiry(expiry)
+            }
+            else -> _state.value = AppState.RestoreUnavailable
         }
     }
 
-    private suspend fun submitAuthentication(
-        pendingState: AppState,
-        submit: suspend () -> SessionResponse,
-    ) {
-        _state.value = pendingState
-        val generation = ++sessionGeneration
-        try {
-            val session = submit()
-            if (generation == sessionGeneration) installSession(session, generation)
-        } catch (error: Exception) {
-            if (generation == sessionGeneration) _state.value = AppState.SignedOut
-            throw error
-        }
-    }
-
-    private fun installSession(session: SessionResponse, generation: Long) {
-        if (generation != sessionGeneration) return
-        accessToken = session.accessToken
+    /** Commit credential, owner and profile together after successful authentication or rotation. */
+    private fun installSession(session: SessionResponse) {
+        check(session.refreshExpiresAt > nowSeconds()) { "Invalid refresh session expiry" }
+        val profile = latestProfile(session.profile)
         securePreferences.edit()
             .putString(KEY_REFRESH_TOKEN, session.refreshToken)
-            .putString(KEY_ACCOUNT_ID, session.profile.id)
+            .putString(KEY_ACCOUNT_ID, profile.id)
+            .putLong(KEY_REFRESH_EXPIRY, session.refreshExpiresAt)
+            .putString(KEY_PROFILE, backendJson.encodeToString(ProfileResponse.serializer(), profile))
             .apply()
-        cacheProfile(session.profile)
-        _state.value = AppState.SignedIn(session.profile)
+        owner = owner.copy(accountId = profile.id)
+        accessToken = session.accessToken
+        _state.value = AppState.Active(profile, owner.generation, offline = false)
+        scheduleExpiry(session.refreshExpiresAt)
     }
 
+    /** Publish a profile without rolling the cache back past a more recent accepted version. */
+    private fun publishProfile(response: ProfileResponse) {
+        val profile = latestProfile(response)
+        securePreferences.edit()
+            .putString(KEY_PROFILE, backendJson.encodeToString(ProfileResponse.serializer(), profile))
+            .apply()
+        _state.value = AppState.Active(profile, owner.generation, offline = accessToken == null)
+    }
+
+    /** Prefer the newest accepted profile when reads and saves finish out of order. */
+    private fun latestProfile(profile: ProfileResponse): ProfileResponse =
+        (_state.value as? AppState.Active)?.profile?.takeIf {
+            it.id == profile.id && it.profileVersion > profile.profileVersion
+        } ?: profile
+
+    /** Close private screens even if the app stays open while the refresh session expires. */
+    private fun scheduleExpiry(expiry: Long) {
+        expiryJob?.cancel()
+        val original = owner
+        expiryJob = scope.launch {
+            while (nowSeconds() < expiry) delay((expiry - nowSeconds()).coerceIn(1, 60) * 1000)
+            if (original == owner) clearSession()
+        }
+    }
+
+    /** Invalidate prior operations before removing credentials and the cached profile. */
     private fun clearSession() {
+        owner = Owner(UUID.randomUUID().toString(), null)
         accessToken = null
-        clearStoredSession()
-        _state.value = AppState.SignedOut
-    }
-
-    private fun clearStoredSession() {
+        refreshInFlight = null
+        expiryJob?.cancel()
+        expiryJob = null
         securePreferences.edit()
             .remove(KEY_REFRESH_TOKEN)
             .remove(KEY_ACCOUNT_ID)
+            .remove(KEY_REFRESH_EXPIRY)
             .remove(KEY_PROFILE)
             .apply()
+        _state.value = AppState.SignedOut
     }
 
-    private fun cacheProfile(profile: ProfileResponse) {
-        securePreferences.edit()
-            .putString(KEY_PROFILE, json.encodeToString(profile))
-            .apply()
+    /** Cancel late operations before they can inspect or mutate a different session. */
+    private fun requireOwner(original: Owner) {
+        if (original != owner) throw CancellationException("Account session ended")
     }
 
+    private fun refreshToken(): String? = securePreferences.getString(KEY_REFRESH_TOKEN, null)
+
+    /** Load the cached profile without treating unreadable records as authentication. */
     private fun readCachedProfile(): ProfileResponse? {
-        val value = securePreferences.getString(KEY_PROFILE, null) ?: return null
+        val cached = securePreferences.getString(KEY_PROFILE, null) ?: return null
         return try {
-            json.decodeFromString<ProfileResponse>(value)
-        } catch (_: Exception) {
+            backendJson.decodeFromString(ProfileResponse.serializer(), cached)
+        } catch (_: SerializationException) {
             null
         }
     }
 
-    private fun createApi(): BackendApi {
-        val retrofit = Retrofit.Builder()
-            .baseUrl(BuildConfig.BACKEND_BASE_URL)
-            .client(OkHttpClient.Builder().build())
-            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-            .build()
-        return retrofit.create(BackendApi::class.java)
-    }
+    private fun nowSeconds(): Long = System.currentTimeMillis() / 1000
 
-    companion object {
-        private const val KEY_REFRESH_TOKEN = "refresh_token"
-        private const val KEY_ACCOUNT_ID = "account_id"
-        private const val KEY_PROFILE = "profile"
+    private companion object {
+        const val TAG = "ButlerSession"
+        const val KEY_REFRESH_TOKEN = "refresh_token"
+        const val KEY_ACCOUNT_ID = "account_id"
+        const val KEY_REFRESH_EXPIRY = "refresh_expires_at"
+        const val KEY_PROFILE = "profile"
     }
 }
+
+/** Open the encrypted credential store shared by private session operations. */
+private fun encryptedSessionPreferences(context: Context): SharedPreferences =
+    EncryptedSharedPreferences.create(
+        context,
+        "hello_butler_secure_session",
+        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+    )

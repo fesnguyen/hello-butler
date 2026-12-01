@@ -21,7 +21,7 @@ Personal Context               >
 [Sign out]
 ~~~
 
-Use one scroll column with a fixed app bar. Keep Save next to the account fields, disable it when no valid change exists, and retain the draft with inline feedback when saving fails. Confirm before discarding an unsaved edit. Show loading on first fetch, keep loaded values during refresh, and indicate when the displayed balance is cached. Email and credits are read-only with accessible labels. Preferences opens the filtered context list with Add, Edit and Delete.
+Use one scroll column with a fixed app bar. Keep Save next to the account fields, disable it when no valid change exists, and retain the draft with inline feedback when saving fails. Confirm before discarding an unsaved edit. On a version conflict, reload the accepted name and version while keeping the draft. Let the user review and explicitly retry Save. Show loading on first fetch, keep loaded values during refresh, and indicate when the displayed balance is cached. Email and credits are read-only with accessible labels. Preferences opens the filtered context list with Add, Edit and Delete.
 
 ## Account and device ownership
 

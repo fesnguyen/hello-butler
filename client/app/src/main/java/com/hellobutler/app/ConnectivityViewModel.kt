@@ -1,18 +1,15 @@
+// Checks backend health and readiness for the foundation connectivity surface.
 package com.hellobutler.app
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
-import okhttp3.OkHttpClient
 import retrofit2.HttpException
-import retrofit2.Retrofit
-import retrofit2.converter.kotlinx.serialization.asConverterFactory
-import okhttp3.MediaType.Companion.toMediaType
 
 sealed interface ConnectivityState {
     data object Loading : ConnectivityState
@@ -28,12 +25,13 @@ class ConnectivityViewModel : ViewModel() {
     val state: StateFlow<ConnectivityState> = _state.asStateFlow()
     private var checkJob: Job? = null
 
-    private val api: BackendApi = createApi()
+    private val api = backendApi
 
     init {
         check()
     }
 
+    /** Run one health and readiness check, including when the user retries. */
     fun check() {
         if (checkJob?.isActive == true) return
         val retrying = _state.value is ConnectivityState.ConnectedReady ||
@@ -53,23 +51,13 @@ class ConnectivityViewModel : ViewModel() {
                 } catch (_: java.io.IOException) {
                     _state.value = ConnectivityState.ConnectedNotReady
                 }
+            } catch (error: CancellationException) {
+                throw error
             } catch (_: Exception) {
                 _state.value = ConnectivityState.Unavailable
             } finally {
                 checkJob = null
             }
         }
-    }
-
-    private fun createApi(): BackendApi {
-        val baseUrl = BuildConfig.BACKEND_BASE_URL
-        require(baseUrl.endsWith("/")) { "BACKEND_BASE_URL must end with /" }
-        val json = Json { ignoreUnknownKeys = true }
-        val retrofit = Retrofit.Builder()
-            .baseUrl(baseUrl)
-            .client(OkHttpClient.Builder().build())
-            .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-            .build()
-        return retrofit.create(BackendApi::class.java)
     }
 }

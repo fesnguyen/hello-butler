@@ -1,7 +1,5 @@
 """Asynchronous SQLAlchemy database resource lifecycle."""
 
-from collections.abc import AsyncIterator
-
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -25,8 +23,5 @@ class Database:
         )
 
     async def close(self) -> None:
+        """Release pooled connections at application shutdown."""
         await self.engine.dispose()
-
-    async def session(self) -> AsyncIterator[AsyncSession]:
-        async with self.sessions() as session:
-            yield session
