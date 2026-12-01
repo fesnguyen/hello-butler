@@ -199,6 +199,12 @@ internal class ButlerRepository(
             for (request in queue.sortedBy { it.status == "superseding" }) syncRequest(active, request)
             delay(1500)
         }
+        val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        Diagnostics.warning(
+            Diagnostics.WORK_TAG,
+            "sync_outcome",
+            "duration_ms=$elapsed outcome=retryable reason=unfinished_queue",
+        )
         return false
     }
 
