@@ -112,8 +112,10 @@ internal abstract class ButlerDatabase : RoomDatabase() {
 internal val contextOutboxMigration = object : Migration(1, 2) {
     /** Treat existing pending edits as uncertain so they replay under their original IDs. */
     override fun migrate(db: SupportSQLiteDatabase) {
+        Diagnostics.info(Diagnostics.ROOM_TAG, "room_migration", "from=1 to=2 phase=start")
         db.execSQL("ALTER TABLE LocalContext ADD COLUMN submitted INTEGER NOT NULL DEFAULT 0")
         db.execSQL("ALTER TABLE LocalContext ADD COLUMN followUp TEXT")
         db.execSQL("UPDATE LocalContext SET submitted = 1 WHERE operation IS NOT NULL")
+        Diagnostics.info(Diagnostics.ROOM_TAG, "room_migration", "from=1 to=2 phase=end outcome=succeeded")
     }
 }

@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import time
+from collections.abc import Awaitable
 from datetime import datetime, timedelta
 from typing import Literal, NotRequired, TypedDict, cast
 from uuid import UUID
@@ -9,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from langgraph.graph import END, START, StateGraph  # pyright: ignore[reportMissingTypeStubs]
 from sqlalchemy import select, tuple_, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -23,8 +26,20 @@ from app.context_builder import (
 )
 from app.database import Database
 from app.interactions import append_message, message_from
+from app.logging_config import (
+    bind_correlation,
+    diagnostic_fields,
+    exception_location,
+    reset_correlation,
+)
 from app.models import Account, ConversationEntry, InteractionRequest, RefreshSession
-from app.openai_provider import ButlerDecision, DecideInteraction, InteractionCapacityError
+from app.openai_provider import (
+    ButlerDecision,
+    DecideInteraction,
+    InteractionCapacityError,
+    InvalidProviderOutput,
+    ProviderFailure,
+)
 from app.personal_context import (
     ContextMutationResult,
     ContextRecord,
@@ -37,6 +52,22 @@ from app.personal_context import (
 logger = logging.getLogger(__name__)
 
 
+class PhaseFailure(Exception):
+    """Mark the workflow phase that raised so the worker can report it with its original cause."""
+
+    def __init__(self, phase: str) -> None:
+        super().__init__(phase)
+        self.phase = phase
+
+
+async def in_phase[T](phase: str, work: Awaitable[T]) -> T:
+    """Run one workflow phase and attach its name to any unexpected failure."""
+    try:
+        return await work
+    except Exception as exc:
+        raise PhaseFailure(phase) from exc
+
+
 class ButlerProcessingState(TypedDict):
     """Carry one leased attempt through context preparation, decision and commit."""
 
@@ -47,13 +78,15 @@ class ButlerProcessingState(TypedDict):
     audio: NotRequired[bytes | None]
     observed_context: NotRequired[dict[UUID, ContextRecord]]
     decision: NotRequired[ButlerDecision]
+    outcome: NotRequired[str]
 
 
 async def next_attempt(database: Database) -> ButlerProcessingState | None:
     """Claim an accepted request and make interrupted leases explicitly retryable."""
+    recovered = 0
     async with database.sessions() as session:
         instant = now()
-        await session.execute(
+        recovered_result = await session.execute(
             update(InteractionRequest)
             .where(
                 InteractionRequest.status == "processing",
@@ -66,6 +99,19 @@ async def next_attempt(database: Database) -> ButlerProcessingState | None:
                 result={"error": "Processing was interrupted. Retry when ready."},
             )
         )
+        recovered = recovered_result.rowcount or 0
+        if recovered:
+            logger.warning(
+                "%s",
+                diagnostic_fields(
+                    component="worker",
+                    phase="lease_recovery",
+                    outcome="failed",
+                    reason="lease_expired",
+                    count=recovered,
+                    recovery="user_retry",
+                ),
+            )
         row = await session.scalar(
             select(InteractionRequest)
             .where(
@@ -78,6 +124,7 @@ async def next_attempt(database: Database) -> ButlerProcessingState | None:
         if row is None:
             await session.commit()
             return None
+        queue_wait_ms = round((instant - row.created_at).total_seconds() * 1000, 1)
         row.status = "processing"
         row.attempt += 1
         row.lease_until = instant + timedelta(seconds=150)
@@ -87,11 +134,24 @@ async def next_attempt(database: Database) -> ButlerProcessingState | None:
             "attempt": row.attempt,
         }
         await session.commit()
+        logger.info(
+            "%s",
+            diagnostic_fields(
+                component="worker",
+                phase="queue_claim",
+                interaction_id=row.id,
+                attempt=row.attempt,
+                previous_state="accepted",
+                new_state="processing",
+                reason="lease_claimed",
+                queue_wait_ms=queue_wait_ms,
+            ),
+        )
         return state
 
 
-async def current_attempt(database: Database, state: ButlerProcessingState) -> bool:
-    """Check durable ownership and stop work when its sign-in was revoked."""
+async def current_attempt(database: Database, state: ButlerProcessingState) -> str:
+    """Return "owned" while this attempt may write, otherwise the durable reason it may not."""
     async with database.sessions() as session:
         row = await session.get(
             InteractionRequest,
@@ -104,11 +164,13 @@ async def current_attempt(database: Database, state: ButlerProcessingState) -> b
                 ),
             ),
         )
-        if row is None or row.status != "processing" or row.attempt != state["attempt"]:
-            return False
+        if row is None:
+            return "missing"
+        if row.status != "processing" or row.attempt != state["attempt"]:
+            return row.status if row.status != "processing" else "obsolete_attempt"
         if await family_active(session, row):
-            return True
-        await session.execute(
+            return "owned"
+        revoked = await session.execute(
             update(InteractionRequest)
             .where(
                 InteractionRequest.account_id == row.account_id,
@@ -119,7 +181,20 @@ async def current_attempt(database: Database, state: ButlerProcessingState) -> b
             .values(status="cancelled", lease_until=None, audio=None)
         )
         await session.commit()
-        return False
+        if revoked.rowcount:
+            logger.info(
+                "%s",
+                diagnostic_fields(
+                    component="worker",
+                    phase="ownership",
+                    interaction_id=row.id,
+                    attempt=state["attempt"],
+                    previous_state="processing",
+                    new_state="cancelled",
+                    reason="session_revoked",
+                ),
+            )
+        return "session_revoked"
 
 
 async def family_active(
@@ -161,13 +236,15 @@ async def prepare(
     database: Database, settings: Settings, state: ButlerProcessingState
 ) -> dict[str, object]:
     """Gather account data and have the builder format the current interaction."""
-    if not await current_attempt(database, state):
-        return {}
+    ownership = await current_attempt(database, state)
+    if ownership != "owned":
+        return {"outcome": ownership}
+    started = time.perf_counter()
     async with database.sessions() as session:
         row = await session.get(InteractionRequest, (state["account_id"], state["request_id"]))
         account = await session.get(Account, state["account_id"])
         if row is None or account is None:
-            return {}
+            return {"outcome": "missing"}
         instant = now()
         cutoff = instant - timedelta(minutes=settings.butler_history_window_minutes)
         rows = await session.scalars(
@@ -211,6 +288,20 @@ async def prepare(
                 row.input_at.astimezone(timezone),
             ),
         )
+        logger.info(
+            "%s",
+            diagnostic_fields(
+                component="context_builder",
+                phase="context_preparation",
+                outcome="succeeded",
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+                applicable_context_count=len(applicable),
+                additional_context_count=len(additional),
+                history_count=len(history),
+                payload_chars=len(str(prepared.payload)),
+                clarification_present=clarification is not None,
+            ),
+        )
         return {
             "prepared": prepared,
             "audio": row.audio,
@@ -247,7 +338,7 @@ async def latest_clarification(
 
 async def apply_outcomes(
     database: Database, state: ButlerProcessingState, decision: ButlerDecision
-) -> None:
+) -> str:
     """Commit changes and canonical messages only while this attempt can still write."""
     # 1. Recheck ownership in the transaction that can change the account.
     async with database.sessions() as session:
@@ -257,15 +348,26 @@ async def apply_outcomes(
             InteractionRequest, (account, state["request_id"]), with_for_update=True
         )
         if row is None or row.status != "processing" or row.attempt != state["attempt"]:
-            return
+            return "obsolete_attempt" if row is None else row.status
         if not await family_active(session, row, lock=True):
             row.status, row.audio, row.lease_until = "cancelled", None, None
             await session.commit()
-            return
+            logger.info(
+                "%s",
+                diagnostic_fields(
+                    component="worker",
+                    phase="result_persistence",
+                    previous_state="processing",
+                    new_state="cancelled",
+                    reason="session_revoked",
+                ),
+            )
+            return "session_revoked"
         if row.medium == "audio" and not decision.transcript:
-            raise ValueError("Missing voice transcript")
+            raise InvalidProviderOutput("missing_transcript")
 
         # 2. Apply independent proposals and keep rejected changes out of the accepted state.
+        mutation_started = time.perf_counter()
         observed = state.get("observed_context", {})
         revisions = {key: record.revision for key, record in observed.items()}
         results: list[ContextMutationResult] = []
@@ -284,8 +386,23 @@ async def apply_outcomes(
                     session, account, proposal.change, observed_revisions=revisions
                 )
             results.append(result)
+        logger.info(
+            "%s",
+            diagnostic_fields(
+                component="mutation",
+                phase="application",
+                interaction_id=state["request_id"],
+                attempt=state["attempt"],
+                outcome="succeeded",
+                proposal_count=len(results),
+                accepted_count=sum(result.outcome == "accepted" for result in results),
+                rejected_count=sum(result.outcome != "accepted" for result in results),
+                duration_ms=round((time.perf_counter() - mutation_started) * 1000, 1),
+            ),
+        )
 
         # 3. Report actual outcomes and remove raw voice bytes from the completed request.
+        persistence_started = time.perf_counter()
         response = interaction_reply(decision, results, observed)
         if row.medium == "audio" and decision.transcript is not None:
             await append_message(session, row, "user", decision.transcript, row.input_at)
@@ -296,6 +413,20 @@ async def apply_outcomes(
             "awaiting_clarification": decision.clarification is not None,
         }
         await session.commit()
+        logger.info(
+            "%s",
+            diagnostic_fields(
+                component="worker",
+                phase="result_persistence",
+                interaction_id=state["request_id"],
+                attempt=state["attempt"],
+                outcome="succeeded",
+                previous_state="processing",
+                new_state="resolved",
+                duration_ms=round((time.perf_counter() - persistence_started) * 1000, 1),
+            ),
+        )
+        return "resolved"
 
 
 def interaction_reply(
@@ -342,23 +473,131 @@ def interaction_reply(
     return " ".join(parts)
 
 
+EXPECTED_OUTCOMES = frozenset(
+    {"resolved", "cancelled", "superseded", "obsolete_attempt", "session_revoked"}
+)
+
+
+def _elapsed_ms(started: float) -> float:
+    """Measure elapsed processing time with a monotonic clock in milliseconds."""
+    return round((time.perf_counter() - started) * 1000, 1)
+
+
+def _queue_reason(exc: Exception) -> str:
+    """Name only failures known to be database or OS availability problems."""
+    return (
+        "database_unavailable" if isinstance(exc, SQLAlchemyError | OSError) else "unexpected_error"
+    )
+
+
+async def record_failure(
+    database: Database, state: ButlerProcessingState, exc: Exception, elapsed_ms: float
+) -> None:
+    """Persist a user-retryable failure for this attempt and report its phase and cause."""
+    cause = exc.__cause__ if isinstance(exc, PhaseFailure) and exc.__cause__ else exc
+    phase = exc.phase if isinstance(exc, PhaseFailure) else "unknown"
+    if isinstance(cause, InvalidProviderOutput):
+        phase, reason = "provider_output_validation", cause.reason
+    elif isinstance(cause, InteractionCapacityError):
+        reason = "capacity_limit"
+    elif isinstance(cause, ProviderFailure):
+        reason = cause.reason
+    elif isinstance(cause, SQLAlchemyError | OSError):
+        reason = "database_unavailable"
+    else:
+        reason = "unexpected_error"
+    capacity = isinstance(cause, InteractionCapacityError)
+    error = (
+        "Your saved context and this message exceed Butler's input capacity."
+        if capacity
+        else "Butler could not complete this interaction. Try again."
+    )
+    logger.error(
+        "%s",
+        diagnostic_fields(
+            component="worker",
+            phase=phase,
+            outcome="failed",
+            reason=reason,
+            duration_ms=elapsed_ms,
+            exception_type=type(cause).__name__,
+            location=exception_location(cause),
+            recovery="user_retry",
+        ),
+    )
+    try:
+        async with database.sessions() as session:
+            persisted = await session.execute(
+                update(InteractionRequest)
+                .where(
+                    InteractionRequest.account_id == state["account_id"],
+                    InteractionRequest.id == state["request_id"],
+                    InteractionRequest.status == "processing",
+                    InteractionRequest.attempt == state["attempt"],
+                )
+                .values(status="failed", audio=None, lease_until=None, result={"error": error})
+            )
+            await session.commit()
+    except (SQLAlchemyError, OSError) as persist_error:
+        logger.error(
+            "%s",
+            diagnostic_fields(
+                component="worker",
+                phase="outcome_recovery",
+                outcome="failed",
+                reason="database_unavailable",
+                exception_type=type(persist_error).__name__,
+                location=exception_location(persist_error),
+                recovery="lease_expiry",
+            ),
+        )
+        return
+    if persisted.rowcount:
+        logger.info(
+            "%s",
+            diagnostic_fields(
+                component="worker",
+                phase="interaction",
+                previous_state="processing",
+                new_state="failed",
+                reason=reason,
+            ),
+        )
+    else:
+        logger.info(
+            "%s",
+            diagnostic_fields(
+                component="worker",
+                phase="interaction",
+                outcome="not_persisted",
+                reason="attempt_no_longer_current",
+            ),
+        )
+
+
 def interaction_graph(database: Database, settings: Settings, decide: DecideInteraction):
     """Build the single workflow shared by typed and spoken input."""
 
     async def gather(state: ButlerProcessingState) -> dict[str, object]:
-        return await prepare(database, settings, state)
+        return await in_phase("context_preparation", prepare(database, settings, state))
 
     async def understand(state: ButlerProcessingState) -> dict[str, object]:
         prepared = state.get("prepared")
-        if prepared is None or not await current_attempt(database, state):
+        if prepared is None:
             return {}
+        ownership = await current_attempt(database, state)
+        if ownership != "owned":
+            return {"outcome": ownership}
         # Cancel local provider I/O if the database says the request no longer owns its result.
-        task = asyncio.ensure_future(decide(prepared, state.get("audio")))
+        task = asyncio.ensure_future(
+            in_phase("provider_invocation", decide(prepared, state.get("audio")))
+        )
         try:
             while not task.done():
                 await asyncio.wait((task,), timeout=0.5)
-                if not await current_attempt(database, state):
-                    return {}
+                ownership = await current_attempt(database, state)
+                if ownership != "owned":
+                    return {"outcome": ownership}
             return {"decision": await task}
         finally:
             if not task.done():
@@ -367,7 +606,11 @@ def interaction_graph(database: Database, settings: Settings, decide: DecideInte
 
     async def commit(state: ButlerProcessingState) -> dict[str, object]:
         if decision := state.get("decision"):
-            await apply_outcomes(database, state, decision)
+            return {
+                "outcome": await in_phase(
+                    "result_persistence", apply_outcomes(database, state, decision)
+                )
+            }
         return {}
 
     graph = StateGraph(ButlerProcessingState)
@@ -388,36 +631,40 @@ async def process_interactions(
     graph = interaction_graph(database, settings, decide)
 
     async def run(state: ButlerProcessingState) -> None:
+        started = time.perf_counter()
+        token = bind_correlation(
+            interaction_id=str(state["request_id"]), attempt=str(state["attempt"])
+        )
         try:
-            await graph.ainvoke(state)  # pyright: ignore[reportUnknownMemberType]
-        except Exception as exc:
-            logger.warning("Interaction %s failed (%s)", state["request_id"], type(exc).__name__)
-            error = (
-                "Your saved context and this message exceed Butler's input capacity."
-                if isinstance(exc, InteractionCapacityError)
-                else "Butler could not complete this interaction. Try again."
+            result = await graph.ainvoke(state)  # pyright: ignore[reportUnknownMemberType]
+            outcome = str(cast(dict[str, object], result).get("outcome", "unknown"))
+            logger.log(
+                logging.INFO if outcome in EXPECTED_OUTCOMES else logging.WARNING,
+                "%s",
+                diagnostic_fields(
+                    component="worker",
+                    phase="interaction",
+                    outcome=outcome,
+                    duration_ms=_elapsed_ms(started),
+                ),
             )
-            async with database.sessions() as session:
-                await session.execute(
-                    update(InteractionRequest)
-                    .where(
-                        InteractionRequest.account_id == state["account_id"],
-                        InteractionRequest.id == state["request_id"],
-                        InteractionRequest.status == "processing",
-                        InteractionRequest.attempt == state["attempt"],
-                    )
-                    .values(
-                        status="failed",
-                        audio=None,
-                        lease_until=None,
-                        result={"error": error},
-                    )
-                )
-                await session.commit()
+        except Exception as exc:
+            await record_failure(database, state, exc, _elapsed_ms(started))
+        finally:
+            reset_correlation(token)
 
     def completed(task: asyncio.Task[None]) -> None:
         if not task.cancelled() and task.exception() is not None:
-            logger.warning("Could not save the interaction outcome")
+            logger.error(
+                "%s",
+                diagnostic_fields(
+                    component="worker",
+                    phase="outcome_recovery",
+                    outcome="failed",
+                    reason="unexpected_error",
+                    exception_type=type(task.exception()).__name__,
+                ),
+            )
 
     tasks: set[asyncio.Task[None]] = set()
     try:
@@ -430,7 +677,20 @@ async def process_interactions(
                     tasks.add(task)
                     continue
             except Exception as exc:
-                logger.warning("Interaction queue unavailable (%s)", type(exc).__name__)
+                logger.warning(
+                    "%s",
+                    diagnostic_fields(
+                        component="worker",
+                        phase="queue_claim",
+                        outcome="retrying",
+                        reason=_queue_reason(exc),
+                        retry_in_seconds=2,
+                        exception_type=type(exc).__name__,
+                        location=exception_location(exc)
+                        if not isinstance(exc, SQLAlchemyError | OSError)
+                        else None,
+                    ),
+                )
                 await asyncio.sleep(2)
             await asyncio.sleep(0.5)
     finally:

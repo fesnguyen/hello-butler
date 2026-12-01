@@ -112,9 +112,12 @@ internal val backendJson = Json { ignoreUnknownKeys = true }
 
 /** Reuse the same HTTP connection pool and JSON configuration across app features. */
 internal val backendRetrofit: Retrofit by lazy {
+    val client = OkHttpClient.Builder()
+        .addInterceptor(RequestCorrelationInterceptor())
+        .build()
     Retrofit.Builder()
         .baseUrl(BuildConfig.BACKEND_BASE_URL)
-        .client(OkHttpClient())
+        .client(client)
         .addConverterFactory(backendJson.asConverterFactory("application/json".toMediaType()))
         .build()
 }

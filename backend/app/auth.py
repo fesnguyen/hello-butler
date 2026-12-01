@@ -1,6 +1,7 @@
 """Authentication, refresh-session and account profile API."""
 
 import hashlib
+import logging
 import secrets
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -24,10 +25,34 @@ from starlette.concurrency import run_in_threadpool
 
 from app.config import Settings
 from app.database import Database
+from app.logging_config import diagnostic_fields
 from app.models import Account, ProviderIdentity, RefreshSession
 
 router = APIRouter(tags=["authentication"])
 passwords = PasswordHasher()
+logger = logging.getLogger(__name__)
+
+
+def _log_auth(
+    operation: str,
+    outcome: str,
+    *,
+    reason: str | None = None,
+    account_id: UUID | None = None,
+    **counts: int | None,
+) -> None:
+    """Record an authentication or session outcome by stable operation, outcome and reason."""
+    logger.info(
+        "%s",
+        diagnostic_fields(
+            component="auth",
+            phase=operation,
+            outcome=outcome,
+            reason=reason,
+            account_id=account_id,
+            **counts,
+        ),
+    )
 
 
 class LoginRequest(BaseModel):
@@ -187,6 +212,7 @@ async def resolve_bearer_account(
     """Gate profile operations by both the signed account and its active session."""
     # 1. Verify the signed claims before using either identifier.
     if not authorization or not authorization.startswith("Bearer "):
+        _log_auth("session", "rejected", reason="missing_bearer")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required",
@@ -207,6 +233,7 @@ async def resolve_bearer_account(
         account_id = UUID(payload["sub"])
         family_id = UUID(payload["sid"])
     except (jwt.PyJWTError, KeyError, ValueError, TypeError):
+        _log_auth("session", "rejected", reason="invalid_token")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid session",
@@ -223,6 +250,7 @@ async def resolve_bearer_account(
         select(Account).where(Account.id == account_id, active_session.exists())
     )
     if account is None:
+        _log_auth("session", "rejected", reason="revoked_or_expired")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session")
     request.state.session_family_id = family_id
     return account
@@ -238,6 +266,7 @@ async def register(
     # 1. Reject an existing account before doing password work.
     existing = await session.scalar(select(Account).where(Account.email == request.email))
     if existing is not None:
+        _log_auth("register", "rejected", reason="email_registered")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Email is already registered",
@@ -257,11 +286,14 @@ async def register(
         await session.flush()
     except IntegrityError:
         await session.rollback()
+        _log_auth("register", "rejected", reason="email_conflict")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Email is already registered",
         ) from None
-    return await create_session(session, account, settings)
+    result = await create_session(session, account, settings)
+    _log_auth("register", "succeeded", account_id=account.id)
+    return result
 
 
 @router.post("/auth/login", response_model=SessionResponse)
@@ -273,6 +305,7 @@ async def login(
     """Verify an email account password and issue a separate sign-in session."""
     account = await session.scalar(select(Account).where(Account.email == request.email))
     if account is None or account.password_hash is None:
+        _log_auth("login", "rejected", reason="invalid_credentials")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Email or password is incorrect",
@@ -280,11 +313,14 @@ async def login(
     try:
         await run_in_threadpool(passwords.verify, account.password_hash, request.password)
     except VerifyMismatchError:
+        _log_auth("login", "rejected", reason="invalid_credentials")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Email or password is incorrect",
         ) from None
-    return await create_session(session, account, settings)
+    result = await create_session(session, account, settings)
+    _log_auth("login", "succeeded", account_id=account.id)
+    return result
 
 
 @router.post("/auth/google", response_model=SessionResponse)
@@ -311,11 +347,13 @@ async def google_login(
             ),
         )
     except TransportError:
+        _log_auth("google", "failed", reason="provider_unavailable")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Google verification is temporarily unavailable",
         ) from None
     except (ValueError, GoogleAuthError):
+        _log_auth("google", "rejected", reason="verification_failed")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Google sign-in could not be verified",
@@ -354,7 +392,9 @@ async def google_login(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Google identity rejected",
             )
-        return await create_session(session, account, settings)
+        result = await create_session(session, account, settings)
+        _log_auth("google", "succeeded", account_id=account.id)
+        return result
 
     existing = await session.scalar(select(Account).where(Account.email == email))
     if existing is not None:
@@ -421,14 +461,18 @@ async def refresh(
         or refresh_session.revoked_at is not None
         or refresh_session.expires_at <= now()
     ):
+        logger.info("authentication phase=refresh outcome=rejected reason=session_invalid")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session is invalid")
 
     # 2. Commit retirement and replacement in the same transaction.
     account = await session.get(Account, refresh_session.account_id)
     if account is None:
+        _log_auth("refresh", "rejected", reason="session_invalid")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session is invalid")
     refresh_session.revoked_at = now()
-    return await create_session(session, account, settings, family_id)
+    result = await create_session(session, account, settings, family_id)
+    _log_auth("refresh", "succeeded", account_id=account.id)
+    return result
 
 
 @router.post("/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -436,13 +480,15 @@ async def logout(request: RefreshRequest, session: AuthSession) -> None:
     """Revoke this sign-in family even if the supplied credential just rotated."""
     family_id = await lock_refresh_family(session, digest_refresh_token(request.refresh_token))
     if family_id is None:
+        _log_auth("logout", "ignored", reason="unknown_credential")
         return
-    await session.execute(
+    revoked = await session.execute(
         update(RefreshSession)
         .where(RefreshSession.family_id == family_id, RefreshSession.revoked_at.is_(None))
         .values(revoked_at=now())
     )
     await session.commit()
+    _log_auth("logout", "succeeded", revoked_sessions=revoked.rowcount)
 
 
 @router.get("/account/profile", response_model=ProfileResponse)

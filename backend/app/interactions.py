@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import logging
 import sys
 import wave
 from array import array
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.auth import AuthSession, now
+from app.logging_config import diagnostic_fields
 from app.models import ConversationEntry, InteractionRequest
 from app.personal_context import CurrentAccount, lock_account
 
@@ -25,6 +27,7 @@ Medium = Literal["text", "audio"]
 Status = Literal["accepted", "processing", "resolved", "failed", "superseded", "cancelled"]
 UNFINISHED = ("accepted", "processing")
 MAX_AUDIO = 4 * 1024 * 1024
+logger = logging.getLogger(__name__)
 
 
 class Message(BaseModel):
@@ -173,7 +176,27 @@ async def submit_interaction(
     existing = await session.get(InteractionRequest, (account.id, request_id))
     if existing:
         if existing.fingerprint and existing.fingerprint != digest:
+            logger.warning(
+                "%s",
+                diagnostic_fields(
+                    component="interaction",
+                    phase="acceptance",
+                    interaction_id=request_id,
+                    outcome="rejected",
+                    reason="request_id_reused_with_different_input",
+                ),
+            )
             raise HTTPException(409, "Request ID already used for different input")
+        logger.info(
+            "%s",
+            diagnostic_fields(
+                component="interaction",
+                phase="acceptance",
+                interaction_id=request_id,
+                outcome="idempotent_replay",
+                current_state=existing.status,
+            ),
+        )
         return await interaction_result(session, existing)
 
     # 3. Replace existing work and mark predecessors whose upload has yet to arrive.
@@ -207,6 +230,18 @@ async def submit_interaction(
     if text is not None:
         await append_message(session, row, "user", text, input_at)
     await session.commit()
+    logger.info(
+        "%s",
+        diagnostic_fields(
+            component="interaction",
+            phase="acceptance",
+            interaction_id=request_id,
+            outcome="succeeded",
+            previous_state=None,
+            new_state="accepted",
+            medium=medium,
+        ),
+    )
     return await interaction_result(session, row)
 
 
@@ -268,6 +303,16 @@ async def cancel(
         row.lease_until = None
         row.audio = None
         await session.commit()
+    logger.info(
+        "%s",
+        diagnostic_fields(
+            component="interaction",
+            phase="cancellation",
+            interaction_id=request_id,
+            outcome="succeeded",
+            current_state=row.status,
+        ),
+    )
     return await interaction_result(session, row)
 
 
@@ -308,6 +353,17 @@ async def retry(
         row.audio = data
         row.session_family_id = cast(UUID, request.state.session_family_id)
         await session.commit()
+    logger.info(
+        "%s",
+        diagnostic_fields(
+            component="interaction",
+            phase="retry",
+            interaction_id=request_id,
+            expected_attempt=expected_attempt,
+            outcome="succeeded" if row.status == "accepted" else "rejected",
+            current_state=row.status,
+        ),
+    )
     return await interaction_result(session, row)
 
 

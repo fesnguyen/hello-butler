@@ -12,6 +12,7 @@ Use root `.env.example` as a template of names and placeholders. Copy it to a pr
 
 | Owner and variables | Required and defaults |
 |---|---|
+| Backend: `LOG_LEVEL` | Optional `DEBUG`, `INFO`, `WARNING`, `ERROR`, or `CRITICAL`. Development defaults to `DEBUG`; future production should use `INFO`. |
 | Compose: `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Required per environment. Use a distinct database name, role and generated password for every environment. |
 | Compose: `POSTGRES_HOST_PORT` | Development defaults to loopback port 5433. Production uses the private Compose network and does not need to publish PostgreSQL. |
 | Backend: `APP_ENV`, `DATABASE_URL` | Explicit environment and SQLAlchemy async URL required. A host dev process uses `127.0.0.1:5433`; a Compose backend uses `postgres:5432`. Percent-encode credentials in the URL if necessary. |
@@ -103,3 +104,101 @@ The [emulator’s host-loopback alias](https://developer.android.com/studio/run/
 ## Firebase and live AI verification
 
 For push verification, register the actual app ID in a dedicated Firebase project, populate all four client properties, and configure the backend project and privately stored service credential for the same project. Verify device token registration, a push hint and successful sync while the test device is signed in. Then disable push temporarily and verify synchronization works through reconnect or launch. Use isolated provider projects in development. Verify both ordinary text and voice input with authorized test data and confirm the app displays the actual response.
+
+## Observability and debugging
+
+The engineering requirements in [AGENTS.md](../AGENTS.md#debuggability-and-observability) apply to every implemented workflow. This section documents what is implemented; items under [Deferred](#deferred-observability) are not.
+
+### Three pillars
+
+| Pillar | Development baseline |
+|---|---|
+| Logs | Python standard logging and Android Logcat; consistent event names, severity, component, phase, outcome and safe reason codes. |
+| Metrics | Monotonic elapsed time in milliseconds, operation outcomes, retry counts and provider usage when available. Initially emit measurements in diagnostic logs; no metrics collector is required. |
+| Traces | Reuse interaction request IDs, context operation IDs and attempt numbers across asynchronous boundaries. Correlate other HTTP requests with validated or generated request IDs. This is lightweight correlation, not full span tracing. |
+
+Use DEBUG for internal decisions and counts, INFO for meaningful lifecycle outcomes, WARNING for recoverable failures or degraded capabilities, and ERROR for unexpected or terminal system failures. Configure backend LOG_LEVEL (target: DEBUG in development, INFO otherwise) and restrict verbose Android diagnostics to debug builds. Preserve useful warnings and errors without exposing private data in release builds.
+
+### Coverage
+
+- Startup and readiness: report environment, database/schema readiness, enabled capabilities, model names and credential presence only. Missing optional AI configuration must not prevent unrelated features from working. Configuration presence does not prove provider connectivity.
+- Authentication and settings: report validation, session transitions, refresh outcomes, revocation, conflicts and account cleanup without identity or credential contents.
+- HTTP and persistence: report route templates, status, duration, transport and transaction failures; avoid raw URLs, bodies, SQL parameters and routine polling noise.
+- Personal Context and synchronization: report operation identity, revisions, submission/replay, conflict, retry and reconciliation outcomes.
+- Natural Interaction: report input eligibility, request acceptance, queue/attempt transitions, context counts, provider invocation and validation, mutation outcomes, cancellation and final reconciliation. Record model, safe provider status/code/request ID, elapsed time and token counts when returned.
+- Apply the same conventions to future planning, event execution, reminders, audio preparation, playback and other implemented components.
+
+Use safe, allowlisted diagnostic fields and stable reason codes. Unexpected failures need exception type, failure phase and actionable cause; development stack locations may be recorded without locals or unsafe exception messages. Do not dump raw exceptions from provider, database or HTTP libraries. Never log secrets, personal data, raw audio or AI prompts/responses. Keep diagnostics independent of business outcomes.
+
+### Implemented backend configuration
+
+Set `LOG_LEVEL=DEBUG|INFO|WARNING|ERROR|CRITICAL` in the explicit backend env file. When unset, development defaults to `DEBUG` and other environments to `INFO`.
+Only Hello Butler loggers (`app.*`) use this level. Root and third-party loggers (httpx, httpcore, openai, sqlalchemy.engine, uvicorn.access, langgraph) stay at WARNING so their DEBUG output cannot expose request bodies or SQL parameters. Uvicorn access lines are suppressed; the backend records one HTTP outcome per request instead.
+
+Startup logs one `component=startup phase=report` line. Database connectivity and schema are verified with the same check as `/ready`. Other values are configuration presence only: `google_signin`, `openai_credential`, `text_capability`, `audio_capability`, `unavailable_capabilities`, and `provider_connectivity=unverified`. No AI provider is called at startup.
+
+Field conventions: `component`, `phase`, `outcome`, `reason` (stable code), `duration_ms` (monotonic milliseconds), `exception_type`, and `location` (innermost Hello Butler source frame, without locals or messages). Correlation fields:
+
+| Field | Meaning |
+|---|---|
+| `http_request_id` | Valid client `X-Request-ID` UUID, or a generated UUID; echoed in the response header. |
+| `interaction_id` | Natural Interaction request ID. Bound for worker and provider logs. |
+| `attempt` | Processing attempt number for an interaction. |
+| `operation_id` | Personal Context mutation operation ID. |
+| `provider_request_id` / `provider_completion_id` | OpenAI `x-request-id` response header / completion object ID. |
+
+Correlation is stored in a `ContextVar`; each worker task binds its own interaction and attempt, so concurrent interactions do not inherit each other's identifiers.
+
+Implemented backend outcomes:
+
+- HTTP: one `component=http` record per request by route template (unmatched paths are `route=unmatched`). Successful health, readiness and interaction polling are DEBUG; 4xx is INFO (`outcome=rejected`); 503 is WARNING (`reason=unavailable`); other 5xx and unhandled exceptions are ERROR (`reason=server_failure` or `unhandled_exception`). Unhandled exceptions return a JSON 500 body.
+- Interactions: acceptance (including idempotent replay and conflicts), cancellation, retry, and worker outcomes. Worker outcomes are `resolved`, `cancelled`, `superseded`, `session_revoked`, `obsolete_attempt`, or a failure. Only `resolved` reports success; a transition is logged only when the database row was updated.
+- Failure phases: `context_preparation`, `provider_invocation`, `provider_output_validation`, `result_persistence`, and `lease_recovery`. Failed interactions are persisted with `recovery=user_retry`.
+- Provider: `component=provider` records configuration rejection, transport outcome (`reason=timeout`, `connectivity_failure`, `authentication`, `permission_denied`, `unavailable_model`, `rate_limit_or_quota`, `invalid_request`, `provider_service_failure`, `capacity_limit`, `provider_error`), token usage, and decision validation (`tool_call_count`, `unexpected_tool`, `invalid_arguments`, `missing_transcript`). Transport success is never reported as a validated decision.
+- Context mutations: accepted, conflict, invalid, and idempotent replay outcomes with counts, revisions and record IDs.
+- Authentication: register, login, Google, refresh, logout, and rejected bearer sessions, with a bounded reason and the opaque account UUID only. Email, names, passwords and tokens are never logged.
+- Context Builder: `context_preparation` reports applicable, additional and history counts, payload character count, and duration.
+
+Measured durations: HTTP `duration_ms`, worker `duration_ms` (processing inside the worker only), `queue_wait_ms` (wall-clock time from acceptance to claim on the server), context preparation, mutation application, result persistence and provider transport. Client-observed end-to-end latency is not measured.
+
+### Implemented Android Logcat tags
+
+| Tag | Responsibility |
+|---|---|
+| `HBSession` | Application initialization, session restoration, revalidation and server sign-out outcomes. |
+| `HBNetwork` | HTTP outcomes with `http_request_id`, UUID-free route template, `interaction_id` or `operation_id` when present, and `connectivity_transition`. |
+| `HBRoom` | Room migration 1→2 start and outcome. |
+| `HBWork` | Sync duration, unfinished-queue retries, and worker retry/failure decisions with HTTP status. |
+| `HBInteraction` | Local acceptance and submit rejection reasons. |
+
+Verbose outcomes (`DEBUG`: successful HTTP responses) are emitted only in debug builds. Warnings and errors are emitted in release builds. Android diagnostics never log a `Throwable` message; only the exception type is recorded. Tokens, Authorization headers, raw URLs, query strings, request/response bodies, conversation text, Personal Context, prompts, responses and raw audio are not logged.
+
+Logcat commands (PowerShell):
+
+~~~powershell
+adb logcat -v time HBSession:* HBNetwork:* HBRoom:* HBWork:* HBInteraction:* *:S
+adb shell pidof com.hellobutler.app.dev
+adb logcat -v time | Select-String "<interaction-or-operation-uuid>"
+~~~
+
+Use the UUID from the backend log, or from Android's persisted request, to match the same identity across both sides. The backend returns the `X-Request-ID` it used; a client-supplied UUID is preserved.
+
+### Deferred observability
+
+These are not implemented: voice recorder lifecycle and speech-eligibility logs, context outbox per-record state logs, UI action and validation logs, Talk audio duration metrics, client-observed interaction latency, sanitized stack traces in Android, and any metrics collector, tracing backend or dashboard.
+
+### Verification status
+
+Backend tests (`tests/test_observability.py`) cover provider timeout and rate-limit classification with sentinel values that must not appear in logs, malformed tool output not reported as a validated decision, concurrent correlation isolation, and unmatched routes logged without raw path content. Android is not verified in this environment (see completion report).
+
+### Troubleshooting and verification
+
+1. Read the startup report: database and schema must be `ready`; capabilities marked `unavailable` mean that feature will fail with a retryable message while other features keep working. Check /health and /ready; use Alembic current and heads to investigate schema mismatch without deleting data.
+2. Inspect the backend terminal and Logcat (see commands above).
+3. Find the `http_request_id` or `interaction_id` in backend logs. Follow `component=worker` lines for the same `interaction_id` and `attempt`, then `component=provider` and `component=mutation`. Identify the last successful phase, the `reason`, and whether `recovery=user_retry` applies.
+4. For AI failures, use `reason` to distinguish configuration, authentication, model availability, rate limits, timeouts, connectivity, capacity and invalid output. Use `provider_request_id` with OpenAI support when needed. Never print the API key or payload.
+5. Verify successful and failed scenarios, cancellation and retry where applicable. Check sentinel values are absent from logs and report actual test results.
+
+Defer centralized collection, OpenTelemetry, dashboards and alerting until operational needs justify them. Do not add a logging database, new service or dependency solely for this baseline.
+
+Defer centralized collection, OpenTelemetry, dashboards and alerting until operational needs justify them. Do not add a logging database, new service or dependency solely for this baseline.

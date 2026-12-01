@@ -6,6 +6,8 @@ from pydantic import Field, SecretStr, ValidationError, field_validator, model_v
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
+from app.logging_config import LogLevel
+
 
 class Settings(BaseSettings):
     """Validated backend settings loaded from explicitly exported environment variables."""
@@ -13,6 +15,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
 
     app_env: str = Field(min_length=1)
+    log_level: LogLevel | None = None
     database_url: str = Field(min_length=1)
     postgres_db: str = Field(min_length=1)
     postgres_user: str = Field(min_length=1)
@@ -42,6 +45,11 @@ class Settings(BaseSettings):
         ):
             raise ValueError("JWT_SECRET must be a private signing key of at least 32 bytes")
         return secret
+
+    @property
+    def effective_log_level(self) -> LogLevel:
+        """Resolve LOG_LEVEL, defaulting to DEBUG in development and INFO elsewhere."""
+        return self.log_level or ("DEBUG" if self.app_env == "development" else "INFO")
 
     @model_validator(mode="after")
     def validate_foundation_settings(self) -> "Settings":

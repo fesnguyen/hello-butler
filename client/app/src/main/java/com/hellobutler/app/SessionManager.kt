@@ -3,7 +3,6 @@ package com.hellobutler.app
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.util.Log
 import androidx.annotation.MainThread
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
@@ -55,9 +54,11 @@ class SessionManager internal constructor(
     init {
         val accountId = securePreferences.getString(KEY_ACCOUNT_ID, null)
         if (accountId.isNullOrBlank() || refreshToken() == null) {
+            Diagnostics.info(Diagnostics.SESSION_TAG, "session_restore", "outcome=signed_out")
             clearSession()
         } else {
             owner = owner.copy(accountId = accountId)
+            Diagnostics.info(Diagnostics.SESSION_TAG, "session_restore", "outcome=queued account_id=${Diagnostics.validateUuid(accountId)}")
             reconnect()
         }
     }
@@ -69,8 +70,14 @@ class SessionManager internal constructor(
         if (refreshInFlight != null || owner.accountId == null) return
         val original = owner
         scope.launch {
+            val started = System.nanoTime()
             try {
                 refresh(original, accessToken)
+                Diagnostics.info(
+                    Diagnostics.SESSION_TAG,
+                    "session_refresh",
+                    "duration_ms=${java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)} outcome=succeeded",
+                )
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -78,7 +85,11 @@ class SessionManager internal constructor(
                     _state.value = AppState.RestoreUnavailable
                 }
                 if (error !is IOException && error !is HttpException) {
-                    Log.w(TAG, "Session revalidation failed: ${error.javaClass.simpleName}")
+                    Diagnostics.warning(
+                        Diagnostics.SESSION_TAG,
+                        "session_revalidation_failed",
+                        "phase=restore exception_type=${error.javaClass.simpleName} outcome=failed",
+                    )
                 }
             }
         }
@@ -117,8 +128,12 @@ class SessionManager internal constructor(
                 api.logout(RefreshRequest(token))
             } catch (_: IOException) {
                 // Offline sign-out is local even when server revocation cannot be confirmed.
-            } catch (_: HttpException) {
-                Log.w(TAG, "Server sign-out could not be confirmed")
+            } catch (error: HttpException) {
+                Diagnostics.warning(
+                    Diagnostics.SESSION_TAG,
+                    "server_signout_failed",
+                    "phase=revocation status=${error.code()} outcome=local_signed_out",
+                )
             }
         }
     }

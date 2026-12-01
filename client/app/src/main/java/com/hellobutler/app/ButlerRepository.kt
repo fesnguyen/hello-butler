@@ -83,14 +83,27 @@ internal class ButlerRepository(
 
     /** Accept only one unresolved offline input and supersede only after a valid durable save. */
     suspend fun submit(active: AppState.Active, text: String?, voice: ByteArray? = null): Boolean {
-        if (text != null && (text.isBlank() || text.length > 10000)) return false
-        if ((text == null) == (voice == null)) return false
+        if (text != null && (text.isBlank() || text.length > 10000)) {
+            Diagnostics.warning(Diagnostics.INTERACTION_TAG, "interaction_submit_rejected", "reason=invalid_text")
+            return false
+        }
+        if ((text == null) == (voice == null)) {
+            Diagnostics.warning(Diagnostics.INTERACTION_TAG, "interaction_submit_rejected", "reason=invalid_medium")
+            return false
+        }
         val id = UUID.randomUUID().toString()
         val timestamp = System.currentTimeMillis()
         val saved = write(active) { account ->
             // 1. Decide eligibility using the connection and the durable request queue.
             val previous = dao.requests(account).filter { it.status in unresolvedInteractionStates }
-            if ((active.offline || !online()) && previous.isNotEmpty()) return@write false
+            if ((active.offline || !online()) && previous.isNotEmpty()) {
+                Diagnostics.warning(
+                    Diagnostics.INTERACTION_TAG,
+                    "interaction_submit_rejected",
+                    "request_id=$id reason=offline_queue_busy",
+                )
+                return@write false
+            }
 
             // 2. Persist the validated input, then mark obsolete work for reconciliation.
             val path = voice?.let { pcm ->
@@ -110,7 +123,14 @@ internal class ButlerRepository(
             previous.forEach { old -> dao.putRequest(old.copy(status = "superseding")) }
             true
         }
-        if (saved) schedule(active.profile.id)
+        if (saved) {
+            Diagnostics.info(
+                Diagnostics.INTERACTION_TAG,
+                "interaction_accepted_local",
+                "request_id=$id medium=${if (voice != null) "audio" else "text"} outcome=persisted",
+            )
+            schedule(active.profile.id)
+        }
         return saved
     }
 
@@ -154,6 +174,7 @@ internal class ButlerRepository(
     /** Push pending changes and observe unfinished requests during one background run. */
     suspend fun sync(active: AppState.Active): Boolean {
         val account = active.profile.id
+        val started = System.nanoTime()
         // 1. Reconcile direct edits before asking Butler to interpret pending input.
         for (row in dao.pending(account)) {
             var id: String? = row.id
@@ -164,10 +185,26 @@ internal class ButlerRepository(
         // 2. Submit once by ID and poll current statuses until the queue reaches a terminal state.
         repeat(30) {
             val queue = dao.requests(account).filter { it.status in unresolvedInteractionStates || it.status == "superseding" }
-            if (queue.isEmpty()) return true
+            if (queue.isEmpty()) {
+                val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(
+                    System.nanoTime() - started,
+                )
+                Diagnostics.info(
+                    Diagnostics.WORK_TAG,
+                    "sync_outcome",
+                    "duration_ms=$elapsed outcome=succeeded",
+                )
+                return true
+            }
             for (request in queue.sortedBy { it.status == "superseding" }) syncRequest(active, request)
             delay(1500)
         }
+        val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        Diagnostics.warning(
+            Diagnostics.WORK_TAG,
+            "sync_outcome",
+            "duration_ms=$elapsed outcome=retryable reason=unfinished_queue",
+        )
         return false
     }
 
@@ -180,7 +217,16 @@ internal class ButlerRepository(
 
     /** Recompute connectivity after the default network changes. */
     fun updateConnectivity() {
+        val previous = connected.value
         connected.value = online()
+        if (previous != connected.value) {
+            Diagnostics.info(
+                Diagnostics.NETWORK_TAG,
+                "connectivity_transition",
+                "previous_state=${if (previous) "online" else "offline"} " +
+                    "new_state=${if (connected.value) "online" else "offline"}",
+            )
+        }
     }
 
     /** Show a recoverable refresh failure while preserving visible cached data. */
@@ -337,21 +383,46 @@ class ButlerSyncWorker(context: Context, parameters: WorkerParameters) : Corouti
     /** Resume only the account named in the work item, retrying transient transport failures. */
     override suspend fun doWork(): Result = withContext(Dispatchers.Main.immediate) {
         val app = applicationContext as HelloButlerApplication
-        val account = inputData.getString("account") ?: return@withContext Result.failure()
+        val account = inputData.getString("account")
+        if (account == null) {
+            Diagnostics.error(Diagnostics.WORK_TAG, "work_start", "reason=missing_account outcome=failure")
+            return@withContext Result.failure()
+        }
+        val started = System.nanoTime()
         val state = app.session.state.value
         if (app.cleaning.value || state == AppState.Restoring || state == AppState.RestoreUnavailable) {
+            Diagnostics.info(Diagnostics.WORK_TAG, "worker_outcome", "outcome=retry reason=session_not_ready")
             return@withContext Result.retry()
         }
-        if (state !is AppState.Active || state.profile.id != account) return@withContext Result.success()
+        if (state !is AppState.Active || state.profile.id != account) {
+            Diagnostics.info(Diagnostics.WORK_TAG, "worker_outcome", "outcome=skipped reason=account_not_active")
+            return@withContext Result.success()
+        }
+        val elapsed = { java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) }
         try {
-            if (app.butler.sync(state)) Result.success() else Result.retry()
-        } catch (_: java.io.IOException) {
+            if (app.butler.sync(state)) {
+                Diagnostics.info(Diagnostics.WORK_TAG, "worker_outcome", "duration_ms=${elapsed()} outcome=succeeded")
+                Result.success()
+            } else {
+                Diagnostics.warning(Diagnostics.WORK_TAG, "worker_outcome", "duration_ms=${elapsed()} outcome=retry reason=unfinished_queue")
+                Result.retry()
+            }
+        } catch (error: java.io.IOException) {
             app.butler.markRefreshFailure(account)
+            Diagnostics.warning(
+                Diagnostics.WORK_TAG,
+                "worker_outcome",
+                "duration_ms=${elapsed()} outcome=retry reason=transport exception_type=${error.javaClass.simpleName}",
+            )
             Result.retry()
         } catch (error: HttpException) {
             app.butler.markRefreshFailure(account)
-            if (error.code() in 400..499 && error.code() !in listOf(401, 408, 429)) Result.failure()
-            else Result.retry()
+            val retryable = error.code() !in 400..499 || error.code() in listOf(401, 408, 429)
+            val fields = "duration_ms=${elapsed()} status=${error.code()} " +
+                if (retryable) "outcome=retry reason=http_status" else "outcome=failed reason=http_status recovery=none"
+            if (retryable) Diagnostics.warning(Diagnostics.WORK_TAG, "worker_outcome", fields)
+            else Diagnostics.error(Diagnostics.WORK_TAG, "worker_outcome", fields)
+            if (retryable) Result.retry() else Result.failure()
         }
     }
 }

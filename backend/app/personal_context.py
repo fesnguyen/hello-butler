@@ -1,6 +1,7 @@
 """Validate account context and apply revisioned edits from devices and Butler."""
 
 import hashlib
+import logging
 from datetime import date, time
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -11,10 +12,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import AuthSession, resolve_bearer_account
+from app.logging_config import diagnostic_fields
 from app.models import Account, ContextMutationReceipt, PersonalContext
 
 router = APIRouter(prefix="/account/context", tags=["personal-context"])
 CurrentAccount = Annotated[Account, Depends(resolve_bearer_account)]
+logger = logging.getLogger(__name__)
 
 
 class ContextValue(BaseModel):
@@ -229,7 +232,26 @@ async def mutate_context(
     receipt = await session.get(ContextMutationReceipt, (account.id, operation_id))
     if receipt:
         if receipt.digest != digest:
+            logger.warning(
+                "%s",
+                diagnostic_fields(
+                    component="context",
+                    phase="mutation",
+                    operation_id=operation_id,
+                    outcome="rejected",
+                    reason="operation_id_reused_with_different_input",
+                ),
+            )
             raise HTTPException(409, "Operation ID already used for different input")
+        logger.info(
+            "%s",
+            diagnostic_fields(
+                component="context",
+                phase="mutation",
+                operation_id=operation_id,
+                outcome="idempotent_replay",
+            ),
+        )
         return ContextMutationResult.model_validate(receipt.result)
     result = await apply_context_mutation(session, account.id, mutation)
     session.add(
@@ -241,4 +263,16 @@ async def mutate_context(
         )
     )
     await session.commit()
+    logger.info(
+        "%s",
+        diagnostic_fields(
+            component="context",
+            phase="mutation",
+            operation_id=operation_id,
+            outcome=result.outcome,
+            reason=result.reason,
+            record_id=result.record.id if result.record else None,
+            revision=result.record.revision if result.record else None,
+        ),
+    )
     return result
