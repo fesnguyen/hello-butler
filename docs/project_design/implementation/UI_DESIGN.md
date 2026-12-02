@@ -2,7 +2,7 @@
 
 **Approved behavior** comes from the [product principles](../PRODUCT_PRINCIPLES.md) and the owning feature specs. The authenticated main screen displays Daily Events, Anytime Events and Upcoming Events. Conversation is a dismissible overlay entered through the fixed Talk and Text controls. Timeline timestamps overlay selected blocks. Achievement confirmation is reversible and shares the actual event ID across surfaces.
 
-The light visual identity and shared interaction conventions are approved. Layout sketches, navigation presentation and new widget treatments guide implementation. Wireframes are spatial guides. The [decision register](README.md#open-product-decisions) tracks policies that still need approval.
+The light visual identity, navigation and screen treatments below are approved (2026-12-02). Wireframes are spatial guides; illustrative mockup content does not authorize new fields, features or event states. The [decision register](README.md#open-product-decisions) tracks policies that still need approval.
 
 ## Navigation
 
@@ -30,20 +30,20 @@ flowchart TD
     Events["Daily Events"] -->|Add or Configure| Detail["Event detail or editor"]
     Events -->|Upcoming item| Scope["Commitment editor"]
     Detail -->|View briefing| Review["Read-only briefing"]
-    Home["Conversation"] -->|View briefing| Review
+    Overlay["Conversation Overlay"] -->|View briefing| Review
     Detail -->|Back| Events
     Scope -->|Back| Events
     Review -->|Back| Caller["Originating screen"]
-    Profile["Profile"] -->|Personal Context| Context["Personal Context"]
+    Home["Main Screen"] -->|Profile dropdown: Personal Context| Context["Personal Context"]
     Context -->|Add or Edit| Editor["Context editor"]
     Editor -->|Back| Context
 ```
 
 - The main header contains Butler identity, weekday and date, Add Event and the anchored Profile dropdown. Talk and Text remain the only fixed application interaction buttons. Application Talk uses press-and-hold recording and release-to-submit. Conversation has a compact Butler header and Close action.
-- Session restoration resolves account ownership before showing private content. An eligible offline session can enter cached conversation. Sign out clears the private back stack and returns to authentication. A stale or foreign-account external action cannot silently resume after sign-in.
+- Session restoration resolves account ownership before showing private content. An eligible offline session can enter the cached main screen and conversation. Sign out clears the private back stack and returns to authentication. A stale or foreign-account external action cannot silently resume after sign-in.
 - Widget **Open** targets the current conversation. Tap **Talk** to transfer into visible recording after session and permission checks, with **Stop and Send** and **Cancel**. Both gestures use the same [Natural Interaction path](04_NATURAL_INTERACTION.md#business-rules). Leave widget long-press to the launcher. See [Home Screen Widget](11_HOME_SCREEN_WIDGET.md) for the handoff.
 - Android notification body taps resolve the current event. Opening reminders and prompts target their available conversation block, with Daily Events as fallback if no block is visible. Briefing content taps open read-only review. Eligible completion actions can update the event directly. A missing, cancelled or unauthorized target opens the safe owning surface with neutral feedback. [Event Execution](08_EVENT_EXECUTION.md) owns eligibility.
-- Closing Conversation returns directly to the event list without changing its scroll position. Reopening restores history. Profile, Personal Context and editors are destinations from the main header or overlay. A direct external entry builds the safe parent route with the Main Screen as authenticated root. Back dismisses the topmost keyboard, overlay or dialog before navigating, subject to active recording and draft rules.
+- Closing Conversation returns directly to the event list without changing its scroll position. Reopening restores history. Profile and Personal Context are destinations from the main header dropdown; event editors are reached from the event list. A direct external entry builds the safe parent route with the Main Screen as authenticated root. Back dismisses the topmost keyboard, overlay or dialog before navigating, subject to active recording and draft rules.
 
 
 ## Shared visual language
@@ -63,6 +63,34 @@ flowchart TD
 
 
 Use primary container `#D6EEE1` with on-primary-container ink `#12392D`, secondary `#66583F` and container `#E9DCC6`, surface `#FFFDF7`, surface variant `#E9ECE6`, and outlines `#747B75` and `#D4D8D2`. Use white on Forest. Authentication uses a 24 dp side gutter, 28 dp card radius and 20 dp inner padding, with Google above the email form. Use rounded outlined fields and a full-width Forest primary button. Profile keeps the same field hierarchy and clear screen-level Save. Event cards place time beside title and status, and use a dedicated editor for deliberate changes.
+
+## Approved screen treatments (2026-12-02)
+
+Use the following visual direction as the implementation reference. Favor a clean, flat Cream background on every screen; omit decorative landscapes, botanical shadows, textures and oversized artwork. Use restrained borders, subtle elevation, Forest accents and Amber for current-event emphasis. Serif headings establish identity; readable sans-serif body text and compact controls keep the app practical.
+
+### Authentication
+
+Center the existing Butler identity artwork and Hello Butler wordmark above a short welcome. Use a rounded, lightly elevated form with Continue with Google above the email/password fields, a full-width Forest Sign in action and a secondary Create account action. Keep the form scrollable above the keyboard. Do not substitute a leaf logo or invent authentication methods.
+
+### Main screen — conversation closed
+
+Keep a compact header with Butler identity, weekday/date navigation, Add Event and a profile icon. The profile icon opens an anchored dropdown containing exactly **Profile**, **Personal Context**, and **Log out**. Do not open a generic settings hub or a separate Preferences destination. Log out belongs to this menu, not a settings page.
+
+Show today's Daily Events as a vertical list of compact rounded cards with a narrow leading accent, aligned time column, title and description, status and trailing Configure action. Show progress using actual event counts. Use Forest for completed and upcoming accents, Amber for the currently scheduled event, and muted treatment for past events; achievement remains independent of elapsed time. Cancellation, delivery and pending synchronization use existing supported states. Do not invent a Conflict event type or classification; a real rejected or stale edit may still require synchronization conflict review.
+
+Anytime events follow timed events. Below them, use a restrained Upcoming divider and a **vertical list of individual upcoming commitments**, with date or date range on the left, title and optional details in the center, and occurrence action on the right. Do not replace this with horizontal day tiles, a calendar strip or day-count cards.
+
+The fixed footer contains exactly two equal-width, equal-height controls: Talk (microphone icon) and Text (keyboard icon). Place icons to the left of labels to save vertical space. Use identical idle styling, outlined rounded controls with Forest icons and Ink labels; distinguish active recording through temporary feedback. No separate Tap to talk control in the app.
+
+### Main screen — conversation open
+
+Preserve the main screen behind a rounded, elevated, dismissible Conversation Overlay anchored above the footer. Use a compact Butler artwork/header and Close icon, chronological compact bubbles (Butler leading, user trailing), and existing event/result blocks with real accepted outcomes. Use Forest emphasis for user messages and neutral surfaces for Butler messages, with subdued timestamp treatment according to the selected-block timestamp rule. Keep the underlying event list scroll position. Text opens the composer with a native keyboard; the composer has an inline Send action. Do not draw a custom keyboard or duplicate Talk/Text controls. Keep the footer accessible subject to IME insets. Recording state and submission ownership remain shared across the overlay and footer.
+
+### Profile and settings-related editing
+
+Use a compact back header, elegant Profile heading, restrained account identity card, and clearly labeled rounded fields. Show only supported account information and writable fields defined in [User Settings](02_USER_SETTINGS.md). Email is read-only. Keep Cancel and Save reachable at the bottom, with Save in Forest. Back or Cancel with unsaved changes opens a Keep editing / Discard confirmation.
+
+Use the same visual treatment for the Personal Context management surface: compact header, rounded rows with leading icons where useful, natural-language content, Add/Edit/Delete and relevant temporal details. There is one unified collection, regardless of whether Butler learned an item or the user entered it. Do not create a second Preferences table, screen, or origin-based category. Existing semantic categories may support applicability rules but must not split facts and preferences into separate collections. Use the settings mockup's visual grouping only; do not introduce notification, appearance, voice, language, bio or other unsupported controls. Any future device settings require separate approval. Log out remains in the main profile dropdown.
 
 ## Butler identity
 

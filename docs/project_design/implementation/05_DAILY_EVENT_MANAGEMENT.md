@@ -6,7 +6,7 @@ Provide a dedicated surface to view, create, edit, move, cancel, delete and corr
 
 ## Detailed UI design
 
-Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
+Use the [shared UI conventions](UI_DESIGN.md). The approved main screen treatment is defined in UI_DESIGN.md. Upcoming is a vertical commitment list, never horizontal date tiles. Conflict review is a synchronization or validation state, not an event type.
 
 | Position | Daily Events screen | Event editor |
 |---|---|---|

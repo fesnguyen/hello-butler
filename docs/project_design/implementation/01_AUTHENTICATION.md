@@ -6,7 +6,7 @@ Register or sign in with email/password or Google, restore an existing session, 
 
 ## Detailed UI design
 
-Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
+Use the [shared UI conventions](UI_DESIGN.md). The approved authentication treatment is defined in UI_DESIGN.md: simple Cream background, original Butler artwork, and Google sign-in above email authentication.
 
 | Region | Sign in | Create account | Restoring / offline |
 |---|---|---|---|

@@ -6,14 +6,14 @@ Provide one compact chronological conversation overlay for typed messages, faith
 
 ## Detailed UI design
 
-Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed overlay treatment. The main screen supplies the fixed Talk and Text controls; Profile navigation belongs to the anchored dropdown.
+Use the [shared UI conventions](UI_DESIGN.md). The approved overlay treatment is defined in UI_DESIGN.md; the wireframes illustrate behavior. The main screen supplies the fixed Talk and Text controls; Profile navigation belongs to the anchored dropdown.
 
 | Position | Default | Selected block / active action |
 |---|---|---|
 | Overlay header | Butler identity, compact subtitle and Close action | Header stays stable while conversation scrolls |
 | Timeline upper/middle | Left Butler bubbles and event blocks, right user bubbles. Compact wrapping text; no repeated avatars, sender labels or always-visible time | A timestamp appears immediately above the selected item as an overlay in the viewport. The row keeps its original size and neighbors keep their positions |
 | Timeline tail | Latest entries, with pending/failed state beside its own message | New entries follow when already near the bottom. Preserve the reading position while viewing older messages, and offer a way to jump to the latest |
-| Footer | **Talk** and **Text** above the navigation inset | Talk swaps to Listening and Cancel feedback. Text opens an inline keyboard-aware composer with draft, Send and Cancel. Keep the timeline visible |
+| Footer | **Talk** and **Text** above the navigation inset | The two equal idle buttons have leading icons and identical outlined styling; Talk shows temporary recording feedback. Text opens an inline keyboard-aware composer with draft, Send and Cancel. Keep the timeline visible |
 
 Tapping non-control content selects the item, tapping again clears it, and another block replaces the selection. A control inside a block performs its own action. If text view is at the top edge, render the timestamp in the overlay layer over the nearest available inset without moving the list. Layer the selected timestamp without shifting rows; clamp it to the visible timeline edge if necessary. Preserve text hierarchy at large font sizes; wrap action labels or flow to another line. Expose sender, time, pending state and event actions in accessibility semantics even when visually compact. Pulling up the keyboard keeps the focused composer and Send visible. Empty history shows one brief invitation to Talk or Text.
 
@@ -50,7 +50,7 @@ Active recording                      Text composer
 +--------------------------------+    +---------------------------------+
 ~~~
 
-In the main app, press and hold **Talk** to record and release to submit valid speech. No separate tap-to-talk control is shown in the application. A tap on [widget Talk](11_HOME_SCREEN_WIDGET.md#talk-and-navigation) starts visible recording in the foreground conversation and shows **Stop and Send** and **Cancel**. Permission denial leaves Text available and explains how to enable the mic. In text composition Send is disabled for a blank draft. The timeline is the scroll area and the controls shown below the divider stay fixed above the IME.
+In the main app, press and hold **Talk** to record and release to submit valid speech. No separate tap-to-talk control is shown in the application. A tap on [widget Talk](11_HOME_SCREEN_WIDGET.md#talk-and-navigation) starts visible recording in the foreground conversation and shows **Stop and Send** and **Cancel**. Permission denial leaves Text available and explains how to enable the mic. In text composition Send is disabled for a blank draft. The timeline is the scroll area; the overlay composer stays above the IME and the main footer owns the only Talk/Text controls.
 
 ~~~text
 Online pending              Offline pending             Failed

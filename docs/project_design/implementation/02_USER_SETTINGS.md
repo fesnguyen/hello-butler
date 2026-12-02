@@ -1,6 +1,6 @@
 # 02 · User Settings
 
-Profile lets the user edit their display name and view account email. It is reached through the Profile icon dropdown on the main screen. The dropdown also opens unified Personal Context and terminates the session through Log out. Personal Context is not a Preferences setting. [Authentication](01_AUTHENTICATION.md) owns session invalidation and [Personal Context](03_PERSONAL_CONTEXT.md) owns the unified collection.
+Profile lets the user edit their display name and view account email. It is reached through the Profile icon dropdown on the main screen. The dropdown also opens unified Personal Context and terminates the session through Log out. Preferences and other learned or manually entered user information belong to the same Personal Context collection, not a separate Preferences setting. [Authentication](01_AUTHENTICATION.md) owns session invalidation and [Personal Context](03_PERSONAL_CONTEXT.md) owns the unified collection.
 
 ## Layout and controls
 
@@ -17,7 +17,7 @@ Email      ada@example.com
 
 ~~~
 
-Use one scroll column with a fixed app bar. Keep Save next to the account fields, disable it when no valid change exists, and retain the draft with inline feedback when saving fails. Confirm before discarding an unsaved edit. On a version conflict, reload the accepted name and version while keeping the draft. Let the user review and explicitly retry Save. Show loading on first fetch, keep loaded values during refresh, and indicate when the displayed balance is cached. Email is read-only with an accessible label. Personal Context is owned by the separate unified destination reached from the dropdown.
+Use one scroll column with a fixed app bar, compact account identity card and fixed Cancel/Save actions above system and keyboard insets. Keep Save reachable, disable it when no valid change exists, and retain the draft with inline feedback when saving fails. Back or Cancel with unsaved changes opens a Keep editing / Discard confirmation. Log out is only in the main profile dropdown, not on this editor or a generic settings page. On a version conflict, reload the accepted name and version while keeping the draft. Let the user review and explicitly retry Save. Show loading on first fetch, keep loaded values during refresh, and indicate when the displayed balance is cached. Email is read-only with an accessible label. Personal Context is owned by the separate unified destination reached from the dropdown.
 
 ## Account and device ownership
 

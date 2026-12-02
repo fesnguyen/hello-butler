@@ -21,7 +21,7 @@ Dates appear in the user's locale. An indefinite preference does not show empty 
 +--------------------------------+    +--------------------------------+
 | [Back] Personal Context  [Add] |    | [Back] Edit routine            |
 +--------------------------------+    +--------------------------------+
-| [All]    [Preferences]          |    | Category    Routine        [v] |
+| Personal Context                |    | Category    Routine        [v] |
 |                                |    | Description                    |
 | Preferences                    |    | [ I work from 09:00 to 18:00 ] |
 | Buy charger    Pending sync >  |    | Starts on   [1 December]       |
@@ -43,7 +43,7 @@ Dates appear in the user's locale. An indefinite preference does not show empty 
 +--------------------------------+
 ~~~
 
-Profile opens the unified Personal Context list. Add starts the same editor with a documented default category for ordinary information. Temporary context shows a date range instead of recurrence by default. Routines can show repeat controls. The list, fields and review body scroll below a fixed header, and editor actions remain reachable above the IME.
+The main profile dropdown opens the unified Personal Context list. Back or Cancel from a changed editor asks Keep editing or Discard. Add starts the same editor with a documented default category for ordinary information. Temporary context shows a date range instead of recurrence by default. Routines can show repeat controls. The list, fields and review body scroll below a fixed header, and editor actions remain reachable above the IME.
 
 ~~~text
 Add temporary context                 Unified Personal Context
@@ -92,4 +92,4 @@ A five-day temporary circumstance still applies through day five even when it le
 
 ## Implementation boundaries and verification
 
-Direct edits require no AI. Backend owns accepted revisions and eligibility. Client owns durable pending changes and conflict display. Test temporal boundaries, explicit corrections, duplicates, and stale mutation conflict. Verify resizing, keyboard behavior, empty groups, offline edit/restart and the shared Preferences view on Android. Uncertain expiration and memory confidence remain [open](README.md#open-product-decisions).
+Direct edits require no AI. Backend owns accepted revisions and eligibility. Client owns durable pending changes and conflict display. Test temporal boundaries, explicit corrections, duplicates, and stale mutation conflict. Verify resizing, keyboard behavior, empty groups, offline edit/restart and the unified Personal Context view on Android. Uncertain expiration and memory confidence remain [open](README.md#open-product-decisions).
