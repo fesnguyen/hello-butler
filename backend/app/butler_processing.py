@@ -3,10 +3,10 @@
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable
-from datetime import datetime, timedelta
+from collections.abc import Awaitable, Sequence
+from datetime import date, datetime, timedelta
 from typing import Literal, NotRequired, TypedDict, cast
-from uuid import UUID
+from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
 from langgraph.graph import END, START, StateGraph  # pyright: ignore[reportMissingTypeStubs]
@@ -24,6 +24,15 @@ from app.context_builder import (
     PreparedAIContext,
     build_interaction_context,
 )
+from app.daily_events import (
+    CreateEvent,
+    EventOperation,
+    EventResult,
+    UpdateEvent,
+    apply_event_operation,
+    events_snapshot,
+    schedule_is_valid,
+)
 from app.database import Database
 from app.interactions import append_message, message_from
 from app.logging_config import (
@@ -32,7 +41,7 @@ from app.logging_config import (
     exception_location,
     reset_correlation,
 )
-from app.models import Account, ConversationEntry, InteractionRequest, RefreshSession
+from app.models import Account, ConversationEntry, DailyEvent, InteractionRequest, RefreshSession
 from app.openai_provider import (
     ButlerDecision,
     DecideInteraction,
@@ -77,6 +86,7 @@ class ButlerProcessingState(TypedDict):
     prepared: NotRequired[PreparedAIContext]
     audio: NotRequired[bytes | None]
     observed_context: NotRequired[dict[UUID, ContextRecord]]
+    observed_events: NotRequired[dict[UUID, int]]
     decision: NotRequired[ButlerDecision]
     outcome: NotRequired[str]
 
@@ -271,6 +281,7 @@ async def prepare(
         records = await load_context(session, account.id)
         applicable, additional = select_context(records, local_now)
         clarification = await latest_clarification(session, row, cutoff)
+        events = await events_snapshot(session, account.id)
         context = ButlerContext(
             local_now,
             row.timezone,
@@ -279,6 +290,7 @@ async def prepare(
             tuple(additional),
             history,
             clarification,
+            events=tuple(events),
         )
         prepared = build_interaction_context(
             context,
@@ -306,6 +318,7 @@ async def prepare(
             "prepared": prepared,
             "audio": row.audio,
             "observed_context": {record.id: record for record in (*applicable, *additional)},
+            "observed_events": {event.id: event.revision for event in events},
         }
 
 
@@ -334,6 +347,137 @@ async def latest_clarification(
             ConversationEntry.author == "butler",
         )
     )
+
+
+async def apply_event_operations(
+    session: AsyncSession,
+    account_id: UUID,
+    operations: Sequence[EventOperation | None],
+    context_results: Sequence[ContextMutationResult],
+    observed_event_revisions: dict[UUID, int],
+    observed_context_revisions: dict[UUID, int],
+) -> list[EventResult]:
+    """Apply independent operations individually and coordinated groups atomically."""
+    results: list[EventResult | None] = [None] * len(operations)
+    groups: dict[str, list[int]] = {}
+    for index, operation in enumerate(operations):
+        if operation is not None and operation.coordination_group is not None:
+            groups.setdefault(operation.coordination_group, []).append(index)
+    handled_groups: set[str] = set()
+
+    def prerequisites(index: int, operation: EventOperation) -> bool:
+        def event_accepted(dependency: int) -> bool:
+            if dependency < 0 or dependency >= index:
+                return False
+            result = results[dependency]
+            return result is not None and result.outcome == "accepted"
+
+        return not any(
+            not event_accepted(dependency) for dependency in operation.depends_on
+        ) and not any(
+            dependency < 0
+            or dependency >= len(context_results)
+            or context_results[dependency].outcome != "accepted"
+            for dependency in operation.depends_on_context
+        )
+
+    for index, operation in enumerate(operations):
+        if operation is None:
+            results[index] = EventResult(outcome="invalid", reason="invalid_operation")
+            continue
+        group = operation.coordination_group
+        if group is not None:
+            if group in handled_groups:
+                continue
+            handled_groups.add(group)
+            indexes = groups[group]
+            if indexes != list(range(indexes[0], indexes[-1] + 1)):
+                for member in indexes:
+                    results[member] = EventResult(
+                        outcome="invalid", reason="coordination_group_not_contiguous"
+                    )
+                continue
+
+            savepoint = await session.begin_nested()
+            failed_index: int | None = None
+            failed_result: EventResult | None = None
+            for member in indexes:
+                member_operation = operations[member]
+                if member_operation is None or not prerequisites(member, member_operation):
+                    failed_index = member
+                    failed_result = EventResult(
+                        outcome="invalid", reason="prerequisite_not_accepted"
+                    )
+                    break
+                member_result = await apply_event_operation(
+                    session,
+                    account_id,
+                    member_operation,
+                    source="butler",
+                    defer_conflicts=True,
+                    observed_event_revisions=observed_event_revisions,
+                    observed_context_revisions=observed_context_revisions,
+                )
+                results[member] = member_result
+                if member_result.outcome != "accepted":
+                    failed_index, failed_result = member, member_result
+                    break
+
+            affected_dates: set[date] = set()
+            if failed_index is None:
+                await session.flush()
+                for member in indexes:
+                    member_operation = operations[member]
+                    if isinstance(member_operation, CreateEvent):
+                        affected_dates.add(member_operation.local_date)
+                    elif member_operation is not None and hasattr(member_operation, "event_id"):
+                        row = await session.get(DailyEvent, (account_id, member_operation.event_id))
+                        if row is not None:
+                            affected_dates.add(row.local_date)
+                        if isinstance(member_operation, UpdateEvent):
+                            if member_operation.changes.local_date is not None:
+                                affected_dates.add(member_operation.changes.local_date)
+                if not await schedule_is_valid(session, account_id, affected_dates):
+                    failed_index = indexes[0]
+                    failed_result = EventResult(outcome="invalid", reason="schedule_conflict")
+
+            if failed_index is not None:
+                await savepoint.rollback()
+                for member in indexes:
+                    results[member] = (
+                        failed_result
+                        if member == failed_index and failed_result is not None
+                        else EventResult(outcome="conflict", reason="coordinated_group_rejected")
+                    )
+            else:
+                await savepoint.commit()
+            logger.info(
+                "%s",
+                diagnostic_fields(
+                    component="daily_events",
+                    phase="coordinated_mutation",
+                    coordination_group=group,
+                    operation_count=len(indexes),
+                    outcome="accepted" if failed_index is None else "rejected",
+                    reason=failed_result.reason if failed_result else None,
+                ),
+            )
+            continue
+
+        if not prerequisites(index, operation):
+            results[index] = EventResult(outcome="invalid", reason="prerequisite_not_accepted")
+            continue
+        results[index] = await apply_event_operation(
+            session,
+            account_id,
+            operation,
+            source="butler",
+            observed_event_revisions=observed_event_revisions,
+            observed_context_revisions=observed_context_revisions,
+        )
+    return [
+        result or EventResult(outcome="invalid", reason="invalid_operation") for result in results
+    ]
 
 
 async def apply_outcomes(
@@ -401,15 +545,38 @@ async def apply_outcomes(
             ),
         )
 
-        # 3. Report actual outcomes and remove raw voice bytes from the completed request.
+        # 3. Apply Daily Event operations, honoring cross-type prerequisites and independence.
+        event_results = await apply_event_operations(
+            session,
+            account,
+            decision.event_operations,
+            results,
+            state.get("observed_events", {}),
+            revisions,
+        )
+        for kind, mutations in (("context", results), ("event", event_results)):
+            for index, result in enumerate(mutations):
+                result.operation_id = uuid5(
+                    state["request_id"],
+                    f"attempt:{state['attempt']}:{kind}:{index}",
+                )
+
+        # 4. Report actual outcomes and remove raw voice bytes from the completed request.
         persistence_started = time.perf_counter()
-        response = interaction_reply(decision, results, observed)
+        response = interaction_reply(decision, results, observed, event_results)
         if row.medium == "audio" and decision.transcript is not None:
             await append_message(session, row, "user", decision.transcript, row.input_at)
         await append_message(session, row, "butler", response, now())
         row.status, row.audio, row.lease_until = "resolved", None, None
         row.result = {
-            "outcomes": [result.model_dump(mode="json") for result in results],
+            "outcomes": [
+                {"kind": "context", "operation_index": index, **result.model_dump(mode="json")}
+                for index, result in enumerate(results)
+            ]
+            + [
+                {"kind": "event", "operation_index": index, **result.model_dump(mode="json")}
+                for index, result in enumerate(event_results)
+            ],
             "awaiting_clarification": decision.clarification is not None,
         }
         await session.commit()
@@ -429,14 +596,75 @@ async def apply_outcomes(
         return "resolved"
 
 
+EVENT_VERBS = {
+    "create": ("add", "added"),
+    "update": ("update", "updated"),
+    "cancel": ("cancel", "cancelled"),
+    "delete": ("delete", "deleted"),
+    "correct_achievement": ("update the achievement for", "updated the achievement for"),
+}
+EVENT_REASONS = {
+    "revision_mismatch": "its details changed while I was working",
+    "schedule_conflict": "it overlaps another timed activity",
+    "fixed_commitment_protected": "it is a fixed commitment you did not authorize me to change",
+    "not_found": "I couldn't find that event",
+    "event_not_active": "it is no longer active",
+    "not_achievable": "it does not track achievement",
+    "start_required": "it needs a start time",
+    "end_not_after_start": "its end must be after its start on the same day",
+    "cross_midnight_not_supported": "events cannot extend past midnight",
+    "end_and_duration_conflict": "it cannot have both an end and a duration",
+    "reminder_requires_start": "reminders need a start time",
+    "reminder_lead_out_of_range": "a reminder must be at least 5 minutes before its start",
+    "reminder_disabled_has_lead": "a disabled reminder cannot have a lead time",
+    "reminder_requires_exact_start": "reminders need an exact start time",
+    "source_occurrence_exists": "that occurrence already exists",
+    "source_context_not_found": "I couldn't find the originating commitment",
+    "source_context_not_activity": "the originating information is not an activity",
+    "source_context_not_applicable": "the originating commitment does not apply on that date",
+    "unobserved_target": "I couldn't verify the event identity",
+    "unobserved_source_context": "I couldn't verify the originating commitment",
+    "coordinated_group_rejected": "another required schedule change could not be made",
+    "prerequisite_not_accepted": "an earlier required change couldn't be made",
+    "invalid_operation": "its details were unclear",
+}
+
+
+def event_reply_parts(
+    operations: Sequence[EventOperation | None], results: Sequence[EventResult]
+) -> list[str]:
+    """Describe each event intention by its actual accepted or rejected outcome."""
+    parts: list[str] = []
+    for operation, result in zip(operations, results, strict=True):
+        if operation is None:
+            parts.append(
+                "I couldn't apply one requested event change because its details were unclear."
+            )
+            continue
+        title = result.event.title if result.event and result.event.title else None
+        if title is None and isinstance(operation, CreateEvent):
+            title = operation.title
+        label = f"“{title}”" if title else "that event"
+        active, past = EVENT_VERBS[operation.operation]
+        if result.outcome == "accepted":
+            parts.append(f"I {past} {label}.")
+            continue
+        reason = EVENT_REASONS.get(result.reason or "", "I couldn't verify the requested details")
+        parts.append(f"I couldn't {active} {label} because {reason}.")
+    return parts
+
+
 def interaction_reply(
     decision: ButlerDecision,
     results: list[ContextMutationResult],
     observed: dict[UUID, ContextRecord],
+    event_results: Sequence[EventResult] = (),
 ) -> str:
     """Compose a reply that keeps independent answers and describes any partial outcome."""
     parts = [decision.independent_response] if decision.independent_response else []
-    if all(result.outcome == "accepted" for result in results):
+    if all(r.outcome == "accepted" for r in results) and all(
+        r.outcome == "accepted" for r in event_results
+    ):
         parts.append(decision.response)
     else:
         for proposal, result in zip(decision.proposals, results, strict=True):
@@ -468,6 +696,9 @@ def interaction_reply(
                 "This occurrence already has an exception": "that date already has an exception",
             }.get(result.reason or "", "I couldn't verify the requested details")
             parts.append(f"I couldn't {verb} {label} because {reason}.")
+        parts.extend(
+            event_reply_parts(decision.event_operations[: len(event_results)], event_results)
+        )
     if decision.clarification:
         parts.append(decision.clarification)
     return " ".join(parts)

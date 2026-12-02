@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +50,8 @@ internal fun PersonalContextScreen(
     active: AppState.Active,
     preferences: Boolean,
     onBack: () -> Unit,
+    initialEditId: String? = null,
+    initialValue: ContextValue? = null,
 ) {
     val account = active.profile.id
     val flow = remember(account) { repository.context(account) }
@@ -61,8 +64,19 @@ internal fun PersonalContextScreen(
     var editing by remember { mutableStateOf<LocalContext?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var conflict by remember { mutableStateOf<LocalContext?>(null) }
+    LaunchedEffect(initialEditId, rows) {
+        if (initialEditId != null && editing == null) {
+            editing = rows.firstOrNull { it.id == initialEditId }
+        }
+    }
+    LaunchedEffect(initialValue) {
+        if (initialValue != null) adding = true
+    }
     if (editing != null || adding) {
-        ContextEditor(repository, active, editing, filter) { editing = null; adding = false }
+        ContextEditor(repository, active, editing, filter, initialValue) {
+            editing = null
+            adding = false
+        }
         return
     }
 
@@ -105,6 +119,7 @@ internal fun PersonalContextScreen(
                             value.weekdays?.joinToString { weekdays[it] },
                         )
                         if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Forest)
+                        if (value.suppressed) Text("Occurrence skipped", color = Amber)
                         when {
                             row.problem != null -> TextButton(onClick = { conflict = row }) { Text("Resolve conflict") }
                             else -> {
@@ -158,9 +173,10 @@ private fun ContextEditor(
     active: AppState.Active,
     row: LocalContext?,
     preference: Boolean,
+    initialValue: ContextValue?,
     onClose: () -> Unit,
 ) {
-    val original = row?.proposal()?.value ?: row?.acceptedValue() ?: ContextValue(
+    val original = row?.proposal()?.value ?: row?.acceptedValue() ?: initialValue ?: ContextValue(
         if (preference) "preference" else "personal_information", "",
     )
     val scope = rememberCoroutineScope()
@@ -172,6 +188,7 @@ private fun ContextEditor(
     var days by rememberSaveable {
         mutableStateOf((original.weekdays.orEmpty()).fold(0) { mask, day -> mask or (1 shl day) })
     }
+    var suppressed by rememberSaveable { mutableStateOf(original.suppressed) }
     var bounded by rememberSaveable { mutableStateOf(start.isNotEmpty() || end.isNotEmpty()) }
     var confirmation by rememberSaveable { mutableStateOf<String?>(null) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -186,6 +203,7 @@ private fun ContextEditor(
         weekdays.indices.filter { days and (1 shl it) != 0 }
             .takeIf { showSchedule && it.isNotEmpty() },
         original.exceptionTo,
+        suppressed,
     )
 
     // Use one discard check for the system and app bar Back actions.
@@ -238,6 +256,11 @@ private fun ContextEditor(
             if (showDates) {
                 OutlinedTextField(start, { start = it }, label = { Text("Start date (YYYY-MM-DD)") })
                 OutlinedTextField(end, { end = it }, label = { Text("End date (YYYY-MM-DD)") })
+            }
+            if (original.exceptionTo != null) {
+                TextButton(onClick = { suppressed = !suppressed }) {
+                    Text(if (suppressed) "Restore this occurrence" else "Skip this occurrence")
+                }
             }
             if (showSchedule) {
                 OutlinedTextField(time, { time = it }, label = { Text("Local time (HH:MM)") })

@@ -33,7 +33,7 @@ class HelloButlerApplication : Application() {
         butler = ButlerRepository(
             this, session,
             Room.databaseBuilder(this, ButlerDatabase::class.java, "butler.db")
-                .addMigrations(contextOutboxMigration)
+                .addMigrations(contextOutboxMigration, dailyEventsMigration)
                 .build(),
         )
         session.onAccountCleared = { scope.launch { cleanRetiredAccounts() } }

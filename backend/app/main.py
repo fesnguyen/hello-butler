@@ -21,6 +21,7 @@ from alembic.script import ScriptDirectory
 from app.auth import router
 from app.butler_processing import process_interactions
 from app.config import load_settings
+from app.daily_events import router as event_router
 from app.database import Database
 from app.interactions import router as interaction_router
 from app.logging_config import (
@@ -145,6 +146,7 @@ app.state.database = database
 app.include_router(router)
 app.include_router(context_router)
 app.include_router(interaction_router)
+app.include_router(event_router)
 
 
 def route_template(request: Request) -> tuple[str, dict[str, Any]]:

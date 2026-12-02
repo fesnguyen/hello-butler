@@ -9,7 +9,7 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from typing import Annotated, cast
+from typing import Annotated, Any, cast
 
 from openai import (
     APIConnectionError,
@@ -22,11 +22,13 @@ from openai import (
     PermissionDeniedError,
     RateLimitError,
 )
+from openai import omit
 from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 
 from app.config import Settings
 from app.context_builder import PreparedAIContext
+from app.daily_events import EventOperation
 from app.logging_config import diagnostic_fields, provider_code
 from app.personal_context import ContextMutation
 
@@ -40,7 +42,7 @@ class ContextProposal(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     change: ContextMutation
-    depends_on: list[int] = Field(default_factory=list, max_length=12)
+    depends_on: list[int] = Field(default_factory=list)
 
 
 class InteractionCapacityError(RuntimeError):
@@ -68,7 +70,8 @@ class ButlerDecision(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     transcript: Reply | None = None
-    proposals: list[ContextProposal | None] = Field(max_length=12)
+    proposals: list[ContextProposal | None]
+    event_operations: list[EventOperation | None] = Field(default_factory=list)
     response: Reply = Field(description="Reply used when every proposed change succeeds.")
     independent_response: Reply | None = Field(
         default=None,
@@ -80,8 +83,11 @@ class ButlerDecision(BaseModel):
 DecideInteraction = Callable[[PreparedAIContext, bytes | None], Awaitable[ButlerDecision]]
 
 
+EVENT_OPERATION: TypeAdapter[Any] = TypeAdapter(EventOperation)  # pyright: ignore[reportArgumentType]
+
+
 def parse_decision(arguments: str) -> ButlerDecision:
-    """Record malformed individual proposals without rejecting independent valid ones."""
+    """Record malformed individual operations without rejecting independent valid ones."""
     decoded: object = json.loads(arguments)
     if not isinstance(decoded, dict):
         raise ValueError("Invalid Butler decision")
@@ -89,14 +95,23 @@ def parse_decision(arguments: str) -> ButlerDecision:
     raw = payload.get("proposals")
     if isinstance(raw, list):
         proposals = cast(list[object], raw)
-        if len(proposals) <= 12:
-            validated: list[ContextProposal | None] = []
-            for value in proposals:
-                try:
-                    validated.append(ContextProposal.model_validate(value))
-                except ValueError:
-                    validated.append(None)
-            payload["proposals"] = validated
+        validated: list[ContextProposal | None] = []
+        for value in proposals:
+            try:
+                validated.append(ContextProposal.model_validate(value))
+            except ValueError:
+                validated.append(None)
+        payload["proposals"] = validated
+    raw_events = payload.get("event_operations")
+    if isinstance(raw_events, list):
+        operations = cast(list[object], raw_events)
+        parsed: list[object] = []
+        for value in operations:
+            try:
+                parsed.append(EVENT_OPERATION.validate_python(value))
+            except ValidationError:
+                parsed.append(None)
+        payload["event_operations"] = parsed
     return ButlerDecision.model_validate(payload)
 
 
@@ -186,7 +201,7 @@ def openai_decider(settings: Settings) -> DecideInteraction:
                 raw = await client.chat.completions.with_raw_response.create(
                     model=model,
                     messages=messages,
-                    modalities=["text"],
+                    modalities=["text"] if audio is not None else omit,
                     store=False,
                     tools=[
                         {

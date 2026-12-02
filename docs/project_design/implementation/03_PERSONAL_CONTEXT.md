@@ -10,8 +10,8 @@ Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed 
 
 | Surface | Header | Body | Footer and states |
 |---|---|---|---|
-| Personal Context | Back, title, Add | Vertically scroll grouped lists for Preferences, Personal information, Routines, Commitments and Temporary circumstances. Row shows content first and optional dates or recurrence below | Empty group has one Add affordance. Pending local edits have a small “Pending sync” label. Load cached rows first; show Retry if refresh failed |
-| Context editor | Back, **Add** or **Edit** with category | Category, multiline content, and applicability controls only when relevant, including local dates, optional time, recurrence or scope | Cancel and Save; existing records offer Delete and confirmation. Keep active field and errors above the keyboard |
+| Personal Context | Back, title, Add | Vertically scroll grouped lists for Preferences, Personal information, Routines, Commitments and Temporary circumstances. Row shows content first and optional dates or recurrence below; skipped one-date exceptions are labeled | Empty group has one Add affordance. Pending local edits have a small “Pending sync” label. Load cached rows first; show Retry if refresh failed |
+| Context editor | Back, **Add** or **Edit** with category | Category, multiline content, and applicability controls only when relevant, including local dates, optional time, recurrence or scope. A one-date exception can be skipped or restored | Cancel and Save; existing records offer Delete and confirmation. Keep active field and errors above the keyboard |
 
 Dates appear in the user's locale. An indefinite preference does not show empty date fields. Show active choices with semantics and text, and allow wrapping at large font sizes. A stale conflict shows the pending proposal and current accepted value, with an explicit way to review rather than an unexplained reversion.
 
@@ -68,7 +68,7 @@ Add temporary context                 Preferences filter
 
 ## Business rules
 
-Use relevant and currently applicable records for the target date. Preserve future records and uncertainty. Indefinite facts and preferences stay until corrected or demonstrably irrelevant. Cleanup of expired context never deletes historical daily occurrences. Store context text from the user's perspective. Require 1–10,000 characters after trimming and report actual server validation inline. The assistant may infer reasonable categories and validity from explicit statements. Explicit correction outranks inference. Occurrence edits and series edits remain separate; a limited exception does not rewrite a recurring baseline.
+Use relevant and currently applicable records for the target date. Preserve future records and uncertainty. Indefinite facts and preferences stay until corrected or demonstrably irrelevant. Cleanup of expired context never deletes historical daily occurrences. Store context text from the user's perspective. Require 1–10,000 characters after trimming and report actual server validation inline. The assistant may infer reasonable categories and validity from explicit statements. Explicit correction outranks inference. Occurrence edits and series edits remain separate; a limited exception does not rewrite a recurring baseline. A one-date exception may replace the baseline occurrence or set `suppressed=true` to skip it; suppression is valid only with an exception identity and does not appear as an Upcoming activity.
 
 ## Execution flows
 
@@ -87,6 +87,7 @@ A five-day temporary circumstance still applies through day five even when it le
 - **Given** usual wake time 06:00, **When** tomorrow is corrected to 07:00, **Then** tomorrow uses 07:00 and the following day still uses 06:00.
 - **Given** a preference edited offline, **When** Save succeeds locally, **Then** Settings shows the same preference as pending and reconnection syncs it once.
 - **Given** a gym series with a daily override on Wednesday, **When** the series is shifted, **Then** in-scope occurrences update and Wednesday's explicit override survives.
+- **Given** a recurring gym commitment, **When** today's occurrence is skipped, **Then** Upcoming omits it today and the baseline gym remains applicable on later dates.
 - **Given** a completed event from an expired commitment, **When** context cleanup runs, **Then** the historical daily event stays visible.
 
 ## Implementation boundaries and verification
