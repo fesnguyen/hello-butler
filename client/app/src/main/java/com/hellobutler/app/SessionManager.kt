@@ -46,6 +46,9 @@ class SessionManager internal constructor(
     private var owner = Owner(UUID.randomUUID().toString(), null)
     internal var onAccountCleared: (() -> Unit)? = null
     private var accessToken: String? = null
+    private var refreshToken = securePreferences.getString(KEY_REFRESH_TOKEN, null)
+    private var refreshExpiry = securePreferences.getLong(KEY_REFRESH_EXPIRY, 0)
+    private var rememberSession = refreshToken != null
     private var refreshInFlight: Deferred<String>? = null
     private var expiryJob: Job? = null
     private val _state = MutableStateFlow<AppState>(AppState.Restoring)
@@ -53,11 +56,11 @@ class SessionManager internal constructor(
 
     init {
         val accountId = securePreferences.getString(KEY_ACCOUNT_ID, null)
-        if (accountId.isNullOrBlank() || refreshToken() == null) {
+        owner = owner.copy(accountId = accountId?.takeIf { it.isNotBlank() })
+        if (owner.accountId == null || refreshToken.isNullOrBlank()) {
             Diagnostics.info(Diagnostics.SESSION_TAG, "session_restore", "outcome=signed_out")
             clearSession()
         } else {
-            owner = owner.copy(accountId = accountId)
             Diagnostics.info(Diagnostics.SESSION_TAG, "session_restore", "outcome=queued account_id=${Diagnostics.validateUuid(accountId)}")
             reconnect()
         }
@@ -96,17 +99,17 @@ class SessionManager internal constructor(
     }
 
     /** Create the email account and open its private session. */
-    suspend fun register(email: String, password: String) = authenticate {
+    suspend fun register(email: String, password: String) = authenticate(remember = true) {
         api.register(EmailRequest(email.trim(), password))
     }
 
     /** Open a private session with existing email credentials. */
-    suspend fun login(email: String, password: String) = authenticate {
+    suspend fun login(email: String, password: String, remember: Boolean = true) = authenticate(remember) {
         api.login(EmailRequest(email.trim(), password))
     }
 
     /** Reserve the auth session through Google selection and exchange a selected proof. */
-    suspend fun google(pickIdToken: suspend () -> String?) = authenticate {
+    suspend fun google(remember: Boolean = true, pickIdToken: suspend () -> String?) = authenticate(remember) {
         pickIdToken()?.let { api.google(GoogleRequest(it)) }
     }
 
@@ -134,7 +137,7 @@ class SessionManager internal constructor(
 
     /** Hide private data now and let the application finish best-effort server revocation. */
     fun logout() {
-        val token = refreshToken()
+        val token = refreshToken
         clearSession()
         if (token != null) scope.launch {
             try {
@@ -152,7 +155,7 @@ class SessionManager internal constructor(
     }
 
     /** Gate auth submissions and install credentials only for the attempt still in charge. */
-    private suspend fun authenticate(submit: suspend () -> SessionResponse?) {
+    private suspend fun authenticate(remember: Boolean, submit: suspend () -> SessionResponse?) {
         if (_state.value != AppState.SignedOut) return
         val original = Owner(UUID.randomUUID().toString(), null)
         owner = original
@@ -160,7 +163,12 @@ class SessionManager internal constructor(
         try {
             val session = submit()
             requireOwner(original)
-            if (session == null) clearSession() else installSession(session)
+            if (session == null) {
+                clearSession()
+            } else {
+                rememberSession = remember
+                installSession(session)
+            }
         } catch (error: Exception) {
             requireOwner(original)
             clearSession()
@@ -217,7 +225,7 @@ class SessionManager internal constructor(
         requireOwner(original)
         accessToken?.takeIf { it != rejectedToken }?.let { return it }
         refreshInFlight?.let { return it.await().also { requireOwner(original) } }
-        val token = checkNotNull(refreshToken()) { "No active refresh credential" }
+        val token = checkNotNull(refreshToken) { "No active refresh credential" }
 
         // 2. Keep rotation alive when a screen leaves while the server is replacing its token.
         val refresh = scope.async(start = CoroutineStart.LAZY) {
@@ -248,8 +256,9 @@ class SessionManager internal constructor(
     /** Expose cached private data only while the server-issued lifetime and ownership match. */
     private fun enterOffline(original: Owner) {
         accessToken = null
-        val expiry = securePreferences.getLong(KEY_REFRESH_EXPIRY, 0)
-        val profile = readCachedProfile()?.takeIf { it.id == original.accountId }
+        val expiry = refreshExpiry
+        val profile = ((_state.value as? AppState.Active)?.profile ?: readCachedProfile())
+            ?.takeIf { it.id == original.accountId }
         when {
             expiry != 0L && expiry <= nowSeconds() -> clearSession()
             expiry > nowSeconds() && profile != null -> {
@@ -264,12 +273,18 @@ class SessionManager internal constructor(
     private fun installSession(session: SessionResponse) {
         check(session.refreshExpiresAt > nowSeconds()) { "Invalid refresh session expiry" }
         val profile = latestProfile(session.profile)
-        securePreferences.edit()
-            .putString(KEY_REFRESH_TOKEN, session.refreshToken)
-            .putString(KEY_ACCOUNT_ID, profile.id)
-            .putLong(KEY_REFRESH_EXPIRY, session.refreshExpiresAt)
-            .putString(KEY_PROFILE, backendJson.encodeToString(ProfileResponse.serializer(), profile))
-            .apply()
+        refreshToken = session.refreshToken
+        refreshExpiry = session.refreshExpiresAt
+        // A temporary sign-in leaves only the account ID needed to clear its cache on restart.
+        if (rememberSession || owner.accountId == null) {
+            val edit = securePreferences.edit().putString(KEY_ACCOUNT_ID, profile.id)
+            if (rememberSession) {
+                edit.putString(KEY_REFRESH_TOKEN, session.refreshToken)
+                    .putLong(KEY_REFRESH_EXPIRY, session.refreshExpiresAt)
+                    .putString(KEY_PROFILE, backendJson.encodeToString(ProfileResponse.serializer(), profile))
+            }
+            edit.apply()
+        }
         owner = owner.copy(accountId = profile.id)
         accessToken = session.accessToken
         _state.value = AppState.Active(profile, owner.generation, offline = false)
@@ -279,9 +294,11 @@ class SessionManager internal constructor(
     /** Publish a profile without rolling the cache back past a more recent accepted version. */
     private fun publishProfile(response: ProfileResponse) {
         val profile = latestProfile(response)
-        securePreferences.edit()
-            .putString(KEY_PROFILE, backendJson.encodeToString(ProfileResponse.serializer(), profile))
-            .apply()
+        if (rememberSession) {
+            securePreferences.edit()
+                .putString(KEY_PROFILE, backendJson.encodeToString(ProfileResponse.serializer(), profile))
+                .apply()
+        }
         _state.value = AppState.Active(profile, owner.generation, offline = accessToken == null)
     }
 
@@ -318,6 +335,9 @@ class SessionManager internal constructor(
         val previousAccount = owner.accountId
         owner = Owner(UUID.randomUUID().toString(), null)
         accessToken = null
+        refreshToken = null
+        refreshExpiry = 0
+        rememberSession = false
         refreshInFlight = null
         expiryJob?.cancel()
         expiryJob = null
@@ -339,8 +359,6 @@ class SessionManager internal constructor(
     private fun requireOwner(original: Owner) {
         if (original != owner) throw CancellationException("Account session ended")
     }
-
-    private fun refreshToken(): String? = securePreferences.getString(KEY_REFRESH_TOKEN, null)
 
     /** Load the cached profile without treating unreadable records as authentication. */
     private fun readCachedProfile(): ProfileResponse? {

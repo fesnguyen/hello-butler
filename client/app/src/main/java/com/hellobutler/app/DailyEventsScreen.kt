@@ -1,35 +1,52 @@
 // Presents cached Daily Events, derived Upcoming commitments and one editor for event changes.
 package com.hellobutler.app
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.FitnessCenter
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.NightsStay
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.WorkOutline
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Surface as MaterialSurface
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material3.Surface as MaterialSurface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -41,16 +58,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.shape.RoundedCornerShape
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import java.time.LocalDate
-import java.time.ZonedDateTime
 import java.time.LocalTime
-import kotlinx.coroutines.delay
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** Keep today's cached events visible through refresh failures and link Upcoming to its context. */
 @Composable
@@ -137,8 +156,13 @@ internal fun DailyEventsScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IdentityMark(height = 40)
-                Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                Box(
+                    Modifier.size(54.dp).background(PrimaryContainer, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    IdentityMark(height = 44, width = 46)
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(
                         selectedDate.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Locale.ENGLISH),
                         style = MaterialTheme.typography.headlineMedium,
@@ -202,7 +226,20 @@ internal fun DailyEventsScreen(
                 }) { Text(if (refreshing) "Refreshing…" else "Refresh") }
             }
 
-            LazyColumn(state = eventListState, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                state = eventListState,
+                contentPadding = PaddingValues(top = 4.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Your day", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                        cached?.let { events ->
+                            val completed = events.count { it.achievement == "completed" }
+                            Text("$completed of ${events.size} complete", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
                 if (cached == null || (!loadComplete && cached.orEmpty().isEmpty())) {
                     item { Text("Loading events…") }
                 } else {
@@ -216,10 +253,6 @@ internal fun DailyEventsScreen(
                         event.lifecycle == "active" && start != null &&
                             localTime >= start && (end?.let { localTime < it } ?:
                                 (localTime.toSecondOfDay() - start.toSecondOfDay() < 60))
-                    }
-                    item {
-                        Text("Your day", style = MaterialTheme.typography.headlineMedium,
-                            modifier = Modifier.padding(vertical = 4.dp))
                     }
                     if (timed.isEmpty() && anytime.isEmpty()) {
                         item {
@@ -237,25 +270,29 @@ internal fun DailyEventsScreen(
                         DailyEventRow(event, localTime, false) { editing = event }
                     }
                     item {
-                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                        Text("Upcoming", color = Forest)
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            HorizontalDivider(Modifier.weight(1f), color = Forest)
+                            Text(
+                                "Upcoming",
+                                Modifier.background(PrimaryContainer, CircleShape)
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                                color = Forest,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            HorizontalDivider(Modifier.weight(1f), color = Forest)
+                        }
                     }
                     if (upcomingItems == null) item { Text("Upcoming commitments are unavailable until refreshed.") }
                     else if (upcomingItems.isEmpty()) item { Text("No upcoming commitments.") }
                     items(upcomingItems.orEmpty(), key = { "${it.record.id}-${it.occurrenceDate}" }) { occurrence ->
                         val value = occurrence.record.value
                         if (value != null) {
-                            MaterialSurface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = MaterialTheme.shapes.small,
-                                color = Surface,
-                                border = androidx.compose.foundation.BorderStroke(1.dp, SubtleBorder),
-                                onClick = { selectedUpcoming = occurrence },
-                            ) {
-                                Text(
-                                    "${upcomingDate(value, occurrence.occurrenceDate, selectedDate)} — ${value.content}",
-                                    modifier = Modifier.heightIn(min = 48.dp).padding(12.dp),
-                                )
+                            UpcomingEventRow(value, upcomingDate(value, occurrence.occurrenceDate, selectedDate)) {
+                                selectedUpcoming = occurrence
                             }
                         }
                     }
@@ -309,7 +346,9 @@ private fun upcomingDate(value: ContextValue, day: String, today: LocalDate): St
     }
 }
 
-/** Show the scheduled time and actual status, using the accent only as a visual cue. */
+private val dayTimeFormat = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+
+/** Show the scheduled time and actual status with the matching card treatment. */
 @Composable
 private fun DailyEventRow(
     event: LocalDailyEvent,
@@ -319,52 +358,116 @@ private fun DailyEventRow(
 ) {
     val time = event.startTime?.let(LocalTime::parse)
     val end = event.endTime?.let(LocalTime::parse)
+    val completed = event.achievement == "completed" && event.lifecycle != "cancelled"
+    val now = current && !completed
     val accent = when {
         event.lifecycle == "cancelled" -> Outline
-        current -> Amber
-        event.achievement == "completed" -> Forest
+        completed -> Forest
+        now -> Amber
         time != null && (end ?: time) < localTime -> Outline
         else -> Forest
     }
-    val formatter = DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH)
+    val (icon, category) = activityStyle(event.title.orEmpty())
+    val status = when {
+        event.lifecycle == "cancelled" -> "Cancelled"
+        event.achievement == "not_completed" -> "Not completed"
+        event.achievement == "unknown" -> "Not recorded"
+        event.classification == "assistance" && !completed -> "Delivery not recorded"
+        else -> null
+    }
+    val description = event.description?.takeIf(String::isNotBlank)
     MaterialSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.medium,
-        color = Surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, SubtleBorder),
+        shape = MaterialTheme.shapes.small,
+        color = if (now) AmberSurface else Surface,
+        border = BorderStroke(1.dp, if (now) AmberSurface else SubtleBorder),
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 56.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MaterialSurface(Modifier.width(4.dp).heightIn(min = 52.dp),
-                shape = RoundedCornerShape(2.dp), color = accent) {}
-            Column(Modifier.width(56.dp)) {
-                Text(time?.let {
-                    (if (event.precision == "approximate") "~" else "") + it.format(formatter)
-                } ?: "Anytime", style = MaterialTheme.typography.bodyMedium, color = Forest)
-                end?.let { Text(it.format(formatter), style = MaterialTheme.typography.bodyMedium) }
+            Box(Modifier.width(5.dp).fillMaxHeight().background(accent))
+            Column(Modifier.width(74.dp).padding(start = 9.dp, end = 3.dp)) {
+                Text(
+                    time?.let { (if (event.precision == "approximate") "~" else "") + it.format(dayTimeFormat) }
+                        ?: "Anytime",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                end?.let { Text(it.format(dayTimeFormat), style = MaterialTheme.typography.bodySmall) }
             }
-            Column(Modifier.weight(1f)) {
-                Text(event.title.orEmpty(), style = MaterialTheme.typography.titleMedium)
-                event.description?.takeIf(String::isNotBlank)?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium)
+            Icon(icon, null, Modifier.size(19.dp), tint = if (now) AmberInk else Forest)
+            Column(Modifier.weight(1f).padding(start = 10.dp, top = 7.dp, bottom = 7.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        event.title.orEmpty(),
+                        modifier = if (completed) Modifier.weight(1f, fill = false) else Modifier,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    if (completed) Icon(Icons.Outlined.CheckCircle, "Completed", Modifier.size(15.dp), tint = Forest)
                 }
-                val status = when {
-                    event.lifecycle == "cancelled" -> "Cancelled"
-                    event.achievement == "completed" -> "Completed"
-                    event.achievement == "not_completed" -> "Not completed"
-                    event.achievement == "unknown" -> "Not recorded"
-                    event.classification == "assistance" -> "Delivery not recorded"
-                    else -> null
+                (description ?: category ?: status)?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Forest) }
-                if (event.problem != null) Text("Review sync", color = Error)
-                else if (event.operationId != null) Text("Pending sync", color = Forest)
+                if (status != null && (description != null || category != null)) {
+                    Text(status, style = MaterialTheme.typography.bodySmall, color = Forest)
+                }
+                if (event.problem != null) Text("Review sync", color = Error, style = MaterialTheme.typography.bodySmall)
+                else if (event.operationId != null) Text("Pending sync", color = Forest, style = MaterialTheme.typography.bodySmall)
             }
-            IconButton(onClick = onEdit) {
-                Icon(Icons.Filled.MoreVert, contentDescription = "Configure ${event.title}", tint = Forest)
+            if (now) {
+                Text(
+                    "Now",
+                    Modifier.padding(start = 4.dp).background(SecondaryContainer, CircleShape)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    color = AmberInk,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            IconButton(onClick = onEdit, modifier = Modifier.width(40.dp)) {
+                Icon(Icons.Filled.MoreVert, contentDescription = "Configure ${event.title}", tint = Ink)
+            }
+        }
+    }
+}
+
+/** Choose a visual cue for familiar activity names without changing the stored event. */
+private fun activityStyle(title: String): Pair<ImageVector, String?> {
+    val words = title.lowercase(Locale.ROOT).split(Regex("[^a-z]+"))
+    return when {
+        "brief" in words && "morning" in words -> Icons.Outlined.LightMode to "Morning brief"
+        "night" in words && "summary" in words -> Icons.Outlined.NightsStay to "Good night summary"
+        words.any { it in setOf("exercise", "workout", "gym") } -> Icons.Outlined.FitnessCenter to "Exercise"
+        words.any { it in setOf("breakfast", "lunch", "dinner", "meal") } -> Icons.Outlined.Restaurant to "Meal"
+        words.any { it in setOf("work", "project") } -> Icons.Outlined.WorkOutline to "Work"
+        "reminder" in words -> Icons.Outlined.Notifications to "Reminder"
+        else -> Icons.Outlined.CalendarToday to null
+    }
+}
+
+/** Keep Upcoming commitments in the same columns and preserve their occurrence editor. */
+@Composable
+private fun UpcomingEventRow(value: ContextValue, date: String, onEdit: () -> Unit) {
+    MaterialSurface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.small,
+        color = AmberSurface,
+        onClick = onEdit,
+    ) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.widthIn(min = 81.dp, max = 94.dp).padding(start = 12.dp, end = 5.dp)) {
+                Text(date, style = MaterialTheme.typography.labelLarge, color = AmberInk)
+                value.localTime?.let {
+                    Text(LocalTime.parse(it).format(dayTimeFormat), style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            Icon(Icons.Outlined.CalendarToday, null, Modifier.size(18.dp), tint = AmberInk)
+            Column(Modifier.weight(1f).padding(start = 10.dp, top = 7.dp, bottom = 7.dp)) {
+                Text(value.content, style = MaterialTheme.typography.titleMedium)
+                if (!value.weekdays.isNullOrEmpty()) Text("Weekly commitment", style = MaterialTheme.typography.bodyMedium)
+            }
+            IconButton(onClick = onEdit, modifier = Modifier.width(40.dp)) {
+                Icon(Icons.Filled.MoreVert, "Configure upcoming commitment", tint = Ink)
             }
         }
     }

@@ -170,11 +170,37 @@ class SessionManagerTest {
     }
 
     @Test
+    fun uncheckedSignInCanRotateButCannotRestoreAfterProcessDeath() = runTest {
+        val api = TestApi()
+        val storage = MemoryPreferences()
+        val sessions = sessionScope()
+        val manager = SessionManager(storage, sessions, api)
+        api.rotate = { request ->
+            assertEquals("refresh-a-original", request.refreshToken)
+            session("a", "rotated")
+        }
+        api.read = { authorization ->
+            if (authorization.endsWith("original")) throw httpError(401)
+            profile("a")
+        }
+
+        manager.login("a", "password", remember = false)
+        assertEquals(profile("a"), manager.profile())
+        assertNull(storage.getString("refresh_token", null))
+        assertNull(storage.getString("profile", null))
+
+        val newProcess = SessionManager(storage, sessions, api)
+        runCurrent()
+        assertEquals(AppState.SignedOut, newProcess.state.value)
+        assertEquals(setOf("a"), newProcess.retiredAccounts())
+    }
+
+    @Test
     fun offlineCacheSurvivesTemporaryFailureAndRecoversOrRevokes() = runTest {
         val api = TestApi()
         val storage = MemoryPreferences()
         val sessions = sessionScope()
-        SessionManager(storage, sessions, api).login("a", "password")
+        SessionManager(storage, sessions, api).login("a", "password", remember = true)
 
         api.rotate = { throw IOException("offline") }
         val restored = SessionManager(storage, sessions, api)

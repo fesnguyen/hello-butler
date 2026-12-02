@@ -2,39 +2,50 @@
 package com.hellobutler.app
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-internal val Forest = Color(0xFF285E4B)
-internal val Cream = Color(0xFFF8F6EF)
+internal val Forest = Color(0xFF185743)
+internal val Cream = Color(0xFFF7F4EB)
 internal val Ink = Color(0xFF17201D)
 internal val Amber = Color(0xFFC6843B)
 internal val Error = Color(0xFFA93D3D)
 internal val Surface = Color(0xFFFFFDF7)
-internal val SurfaceVariant = Color(0xFFE9ECE6)
-internal val PrimaryContainer = Color(0xFFD6EEE1)
+internal val SurfaceVariant = Color(0xFFEEEAE2)
+internal val PrimaryContainer = Color(0xFFD1E9DC)
 internal val OnPrimaryContainer = Color(0xFF12392D)
+internal val AmberSurface = Color(0xFFF5E8D8)
+internal val AmberInk = Color(0xFF834A14)
 internal val Secondary = Color(0xFF66583F)
 internal val SecondaryContainer = Color(0xFFE9DCC6)
 internal val Outline = Color(0xFF747B75)
-internal val SubtleBorder = Color(0xFFD4D8D2)
+internal val SubtleBorder = Color(0xFFD8D6CD)
 
 private val ButlerTypography = Typography(
     displayLarge = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold, fontSize = 38.sp, lineHeight = 44.sp),
@@ -88,15 +99,35 @@ internal fun HelloButlerTheme(content: @Composable () -> Unit) {
 
 /** Shows the original Butler mark at its native aspect ratio. */
 @Composable
-internal fun IdentityMark(modifier: Modifier = Modifier, height: Int = 120) {
+internal fun IdentityMark(modifier: Modifier = Modifier, height: Int = 120, width: Int = 120) {
     Image(
         painter = painterResource(R.drawable.butler_identity),
         contentDescription = "Butler",
         contentScale = ContentScale.Fit,
-        modifier = modifier.size(width = 120.dp, height = height.dp),
+        modifier = modifier.size(width = width.dp, height = height.dp),
     )
 }
 
+
+/** Shows the centered bell and title on Profile and Personal Context pages. */
+@Composable
+internal fun ButlerPageHeading(title: String, onBack: () -> Unit, enabled: Boolean = true) {
+    Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 20.dp)) {
+        Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+            IdentityMark(height = 62, width = 80)
+            Text(title, style = MaterialTheme.typography.headlineLarge, color = Ink)
+        }
+        IconButton(onClick = onBack, enabled = enabled, modifier = Modifier.align(Alignment.TopStart)) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Ink)
+        }
+    }
+}
+
+/** Labels the outlined fields used by sign-in and the settings editors. */
+@Composable
+internal fun ButlerFieldLabel(label: String, color: Color = Forest) {
+    Text(label, style = MaterialTheme.typography.labelLarge, color = color)
+}
 
 /** Use the same draft decision from Profile, Context and Event editors. */
 @Composable

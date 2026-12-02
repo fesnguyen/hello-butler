@@ -8,48 +8,55 @@ import android.media.ToneGenerator
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Dialpad
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -65,12 +72,17 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.onClick
@@ -83,16 +95,17 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /** Keep conversation visible above the composer and reserve one foreground recorder for Talk. */
 @Composable
@@ -212,25 +225,41 @@ internal fun ConversationScreen(
     fun close() {
         textFocus = 0
         cancel()
+        focusManager.clearFocus()
         keyboard?.hide()
         open = false
     }
     BackHandler(enabled = open && !sending, onBack = ::close)
 
+    val keyboardOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Column(Modifier.fillMaxSize().imePadding()) {
-        header()
+        // Keep the day view in place under the scrim, including its current scroll position.
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-            content()
+            Column(Modifier.fillMaxSize().then(if (open) Modifier.clearAndSetSemantics {} else Modifier)) {
+                header()
+                Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+            }
             if (open) {
+                Box(
+                    Modifier.matchParentSize().background(Ink.copy(alpha = 0.36f))
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false).consume()
+                                do {
+                                    val event = awaitPointerEvent()
+                                    event.changes.forEach { it.consume() }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        },
+                )
                 Surface(
-                    modifier = Modifier.fillMaxWidth().fillMaxSize(0.88f),
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(if (keyboardOpen) 0.90f else 0.73f),
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     color = com.hellobutler.app.Surface,
-                    shadowElevation = 6.dp,
                 ) {
                     Column(Modifier.fillMaxSize()) {
                         Row(
-                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                            Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 6.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -239,7 +268,6 @@ internal fun ConversationScreen(
                                 Icon(Icons.Filled.Close, "Close conversation", tint = Ink)
                             }
                         }
-                        HorizontalDivider()
                         Timeline(
                             messages, requests, eventBlocks, offline, active.profile.localZone(),
                             Modifier.weight(1f),
@@ -249,8 +277,7 @@ internal fun ConversationScreen(
                             },
                             loadOlder = { id -> repository.loadHistory(active, id) },
                         )
-                        HorizontalDivider()
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) {
                             error?.let { Text(it, color = Error) }
                             if (recording != null) Text("Listening…", color = Forest)
                             if (recording == "tap") {
@@ -264,21 +291,14 @@ internal fun ConversationScreen(
                                     }) { Text("Stop and Send") }
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedTextField(
-                                    value = draft,
-                                    onValueChange = { if (it.length <= 10000) onDraftChange(it) },
-                                    label = { Text("Message") },
-                                    enabled = !sending && recording == null,
-                                    maxLines = 4,
-                                    modifier = Modifier.weight(1f).focusRequester(focus),
-                                )
-                                Button(onClick = { accept(draft) },
-                                    enabled = draft.isNotBlank() && !sending && !blocked && recording == null) {
-                                    Text("Send")
-                                }
-                            }
+                            MessageComposer(
+                                draft = draft,
+                                onDraftChange = { if (it.length <= 10000) onDraftChange(it) },
+                                enabled = !sending && recording == null,
+                                canSend = draft.isNotBlank() && !sending && !blocked && recording == null,
+                                onSend = { accept(draft) },
+                                focus = focus,
+                            )
                             LaunchedEffect(textFocus) {
                                 if (textFocus > 0 && recording == null) {
                                     focus.requestFocus()
@@ -292,8 +312,10 @@ internal fun ConversationScreen(
         }
         // The footer owns the pointer for the entire hold, including when the overlay opens.
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.fillMaxWidth()
+                .background(if (open) com.hellobutler.app.Surface else Cream)
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             val canRecord = !blocked && !sending && recording == null
             TalkControl(
@@ -323,9 +345,9 @@ internal fun ConversationScreen(
                 onClick = { open = true; textFocus++ },
                 enabled = !sending && recording == null,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                shape = MaterialTheme.shapes.medium,
+                shape = CircleShape,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                border = BorderStroke(1.dp, SubtleBorder),
+                border = BorderStroke(1.dp, Outline.copy(alpha = 0.62f)),
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = com.hellobutler.app.Surface, contentColor = Forest,
                 ),
@@ -334,6 +356,53 @@ internal fun ConversationScreen(
                 Spacer(Modifier.width(8.dp))
                 Text("Text")
             }
+        }
+    }
+}
+
+/** Renders the inline send control while the existing draft and request gate stay in the screen. */
+@Composable
+private fun MessageComposer(
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    enabled: Boolean,
+    canSend: Boolean,
+    onSend: () -> Unit,
+    focus: FocusRequester,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).border(1.dp, Outline, CircleShape)
+            .padding(start = 16.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicTextField(
+            value = draft,
+            onValueChange = onDraftChange,
+            enabled = enabled,
+            maxLines = 4,
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = Ink),
+            cursorBrush = SolidColor(Forest),
+            modifier = Modifier.weight(1f).focusRequester(focus).padding(vertical = 8.dp)
+                .semantics { contentDescription = "Message Butler" },
+            decorationBox = { input ->
+                Box {
+                    if (draft.isEmpty()) Text("Message Butler", color = Outline, style = MaterialTheme.typography.bodyLarge)
+                    input()
+                }
+            },
+        )
+        FilledIconButton(
+            onClick = onSend,
+            enabled = canSend,
+            modifier = Modifier.size(42.dp),
+            colors = IconButtonDefaults.filledIconButtonColors(
+                containerColor = Forest,
+                contentColor = Color.White,
+                disabledContainerColor = if (enabled && draft.isEmpty()) Forest else SubtleBorder,
+                disabledContentColor = if (enabled && draft.isEmpty()) Color.White else Outline,
+            ),
+        ) {
+            Icon(Icons.AutoMirrored.Outlined.Send, "Send", Modifier.size(20.dp))
         }
     }
 }
@@ -354,9 +423,9 @@ private fun TalkControl(
     val release by androidx.compose.runtime.rememberUpdatedState(onRelease)
     val cancel by androidx.compose.runtime.rememberUpdatedState(onCancel)
     Surface(
-        shape = MaterialTheme.shapes.medium,
+        shape = CircleShape,
         color = if (listening) PrimaryContainer else com.hellobutler.app.Surface,
-        border = BorderStroke(1.dp, SubtleBorder),
+        border = BorderStroke(1.dp, Outline.copy(alpha = 0.62f)),
         modifier = modifier
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -452,18 +521,30 @@ private fun Timeline(
     var historyError by remember { mutableStateOf(false) }
     val selectedEntry = timeline.firstOrNull { it.id == selected }
     val selectionVisible = list.layoutInfo.visibleItemsInfo.any { it.key == selected }
-    val tail = timeline.firstOrNull()?.id
-    var previousTail by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(tail) {
-        if (previousTail == null || list.firstVisibleItemIndex <= 1) {
-            if (tail != null) list.scrollToItem(0)
+    // Anchor the conversation to its latest message even when scheduled events come after it.
+    val latestIndex = timeline.indexOfFirst { it.message != null }.coerceAtLeast(0)
+    val latestId = timeline.getOrNull(latestIndex)?.id
+    var previousLatestIndex by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(latestId, latestIndex) {
+        val previous = previousLatestIndex
+        if (latestId != null && (previous == null || abs(list.firstVisibleItemIndex - previous) <= 1)) {
+            list.scrollToItem(latestIndex)
         }
-        previousTail = tail
+        previousLatestIndex = latestIndex.takeIf { latestId != null }
     }
 
-    Box(modifier.fillMaxWidth().clipToBounds().onGloballyPositioned { top = it.positionInRoot().y.roundToInt() }) {
+    BoxWithConstraints(
+        modifier.fillMaxWidth().clipToBounds().onGloballyPositioned { top = it.positionInRoot().y.roundToInt() },
+    ) {
+        val bubbleWidth = minOf(maxWidth * 0.78f, 480.dp)
         if (timeline.isEmpty()) Text("How can I help? Choose Talk or Text.", Modifier.align(Alignment.Center))
-        LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true) {
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            state = list,
+            reverseLayout = true,
+            contentPadding = PaddingValues(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Top),
+        ) {
             items(timeline, key = { it.id }) { timelineEntry ->
                 val event = timelineEntry.event
                 if (event != null) {
@@ -473,13 +554,13 @@ private fun Timeline(
                             event.endTime?.let { "–$it" }.orEmpty()
                     } ?: "Anytime"
                     Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         horizontalAlignment = Alignment.Start,
                     ) {
                         Surface(
-                            color = Color.White,
-                            shape = androidx.compose.material3.MaterialTheme.shapes.medium,
-                            modifier = Modifier.widthIn(max = 480.dp)
+                            color = Cream,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.widthIn(max = bubbleWidth)
                                 .onGloballyPositioned {
                                     if (selected == timelineEntry.id) selectedY = it.positionInRoot().y
                                 }
@@ -528,13 +609,13 @@ private fun Timeline(
                     val alignment = if (entry.author == "user") Alignment.End else Alignment.Start
                     var bubbleY by remember { mutableStateOf(0f) }
                     Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         horizontalAlignment = alignment,
                     ) {
                         Surface(
                             color = if (entry.author == "user") PrimaryContainer else SurfaceVariant,
                             shape = androidx.compose.material3.MaterialTheme.shapes.medium,
-                            modifier = Modifier.widthIn(max = 480.dp)
+                            modifier = Modifier.widthIn(max = bubbleWidth)
                                 .onGloballyPositioned {
                                     bubbleY = it.positionInRoot().y
                                     if (entry.id == selected) selectedY = bubbleY
@@ -548,8 +629,8 @@ private fun Timeline(
                                     if (status != null) stateDescription = status
                                 },
                         ) {
-                            Column(Modifier.padding(10.dp)) {
-                                if (entry.text.isNotEmpty()) Text(entry.text)
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                if (entry.text.isNotEmpty()) Text(entry.text, style = MaterialTheme.typography.bodyLarge)
                                 status?.let { Text(it, color = if (request?.status == "failed") Error else Forest) }
                                 if (request?.status == "failed" && request.id == requests.lastOrNull()?.id) {
                                     TextButton(onClick = { onAction(request.id, true) }) { Text("Retry") }
@@ -586,8 +667,11 @@ private fun Timeline(
                 }
             }
         }
-        if (list.firstVisibleItemIndex > 1) {
-            TextButton(onClick = { scope.launch { list.animateScrollToItem(0) } }, modifier = Modifier.align(Alignment.BottomCenter)) {
+        if (abs(list.firstVisibleItemIndex - latestIndex) > 1) {
+            TextButton(
+                onClick = { scope.launch { list.animateScrollToItem(latestIndex) } },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
                 Text("Latest")
             }
         }

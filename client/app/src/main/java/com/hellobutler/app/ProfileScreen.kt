@@ -3,10 +3,10 @@ package com.hellobutler.app
 
 import android.util.Patterns
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,17 +15,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,11 +39,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import java.io.IOException
+import java.time.ZoneId
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
@@ -48,9 +56,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import retrofit2.HttpException
-import java.io.IOException
-import java.time.ZoneId
-import java.util.Locale
 
 /** Save the reviewed profile version and retain user input through rejected or offline saves. */
 @Composable
@@ -155,26 +160,32 @@ internal fun ProfileScreen(
         if (!busy && !changed && needsReload) adopt(profile, preserveDraft = false)
     }
 
-    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = ::back, enabled = !busy) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-            }
-            Text("Profile", style = MaterialTheme.typography.headlineMedium)
-        }
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 20.dp)) {
+        ButlerPageHeading("Profile", onBack = ::back, enabled = !busy)
+        val fieldColors = OutlinedTextFieldDefaults.colors(
+            unfocusedContainerColor = Surface,
+            focusedContainerColor = Surface,
+            unfocusedBorderColor = Outline,
+        )
+        val fieldShape = RoundedCornerShape(9.dp)
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            ButlerFieldLabel("Display name")
             OutlinedTextField(
-                name, { name = it }, Modifier.fillMaxWidth(), enabled = !busy,
-                label = { Text("Display name") }, singleLine = true, isError = name.length > 120,
+                name, { name = it },
+                Modifier.fillMaxWidth().padding(bottom = 12.dp).semantics { contentDescription = "Display name" },
+                enabled = !busy, shape = fieldShape, colors = fieldColors,
+                singleLine = true, isError = name.length > 120,
                 supportingText = if (name.length > 120) ({ Text("Use up to 120 characters") }) else null,
             )
+            ButlerFieldLabel("Email")
             OutlinedTextField(
-                email, { email = it; error = null }, Modifier.fillMaxWidth(), enabled = !busy,
-                label = { Text("Email") }, singleLine = true,
+                email, { email = it; error = null },
+                Modifier.fillMaxWidth().padding(bottom = 12.dp).semantics { contentDescription = "Email" },
+                enabled = !busy, shape = fieldShape, colors = fieldColors, singleLine = true,
                 isError = emailChanged && !Patterns.EMAIL_ADDRESS.matcher(newEmail).matches(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             )
@@ -194,19 +205,22 @@ internal fun ProfileScreen(
                     },
                 ) { Text(if (sentTo == newEmail) "Resend code" else "Send verification code") }
             }
+            ButlerFieldLabel("Timezone")
             OutlinedTextField(
-                timezone ?: base.localZone().id, {}, Modifier.fillMaxWidth(),
-                readOnly = true, enabled = !busy,
-                label = { Text("Timezone") },
+                timezone ?: base.localZone().id, {},
+                Modifier.fillMaxWidth().padding(bottom = 12.dp).semantics { contentDescription = "Timezone" },
+                readOnly = true, enabled = !busy, singleLine = true, shape = fieldShape, colors = fieldColors,
                 trailingIcon = {
-                    TextButton(onClick = { selectTimezone = true }, enabled = !busy) {
-                        Text("Choose")
+                    IconButton(onClick = { selectTimezone = true }, enabled = !busy) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Choose timezone", tint = Forest)
                     }
                 },
             )
+            ButlerFieldLabel("About me")
             OutlinedTextField(
-                about, { about = it }, Modifier.fillMaxWidth(), enabled = !busy,
-                label = { Text("About me") }, minLines = 4, isError = about.length > 10_000,
+                about, { about = it }, Modifier.fillMaxWidth().semantics { contentDescription = "About me" },
+                enabled = !busy, shape = fieldShape, colors = fieldColors,
+                minLines = 4, isError = about.length > 10_000,
                 supportingText = if (about.length > 10_000) ({ Text("Use up to 10,000 characters") }) else null,
             )
             error?.let { Text(it, color = Error) }
@@ -217,15 +231,18 @@ internal fun ProfileScreen(
                 }) { Text("Reload and keep draft") }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = ::back, enabled = !busy, modifier = Modifier.weight(1f)) {
-                Text("Cancel")
-            }
+        Column(
+            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Button(
                 enabled = changed && valid && !busy && !needsReload &&
                     (!emailChanged || (sentTo == newEmail && code.isNotBlank())),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = ButtonDefaults.buttonColors(
+                    disabledContainerColor = Forest.copy(alpha = 0.72f),
+                    disabledContentColor = Color.White,
+                ),
                 onClick = {
                     runProfileAction {
                         val accepted = session.updateProfile(
@@ -237,6 +254,12 @@ internal fun ProfileScreen(
                     }
                 },
             ) { Text("Save") }
+            OutlinedButton(
+                onClick = ::back,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                border = BorderStroke(1.dp, Outline),
+            ) { Text("Cancel") }
         }
     }
     if (selectTimezone) {

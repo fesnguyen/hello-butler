@@ -3,28 +3,33 @@ package com.hellobutler.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface as MaterialSurface
-import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface as MaterialSurface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,12 +41,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 private val weekdays = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
@@ -88,15 +97,8 @@ internal fun PersonalContextScreen(
     }
 
     BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-            }
-            Text("Personal Context", style = MaterialTheme.typography.headlineMedium)
-        }
-        Text("Your information and preferences that help Butler support you better.",
-            modifier = Modifier.padding(bottom = 12.dp))
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        ButlerPageHeading("Personal Context", onBack)
         if (!connected || active.offline) Text("Offline · Showing saved records", color = Amber)
         else refreshErrors[account]?.let {
             Text(it, color = Error)
@@ -116,13 +118,13 @@ internal fun PersonalContextScreen(
             items(visible, key = { it.first.id }) { (row, value) ->
                 MaterialSurface(
                     color = Surface,
-                    shape = MaterialTheme.shapes.medium,
+                    shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, SubtleBorder),
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(start = 12.dp),
+                    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                            Text(value.content)
+                            Text(value.content, style = MaterialTheme.typography.bodyLarge)
                             val details = listOfNotNull(
                                 listOfNotNull(value.startDate, value.endDate).distinct().joinToString(" – ")
                                     .ifBlank { null },
@@ -137,7 +139,7 @@ internal fun PersonalContextScreen(
                         IconButton(onClick = {
                             if (row.problem != null) conflict = row else editId = row.id
                         }) {
-                            Icon(Icons.Filled.MoreVert, "Configure context", tint = Forest)
+                            Icon(Icons.Filled.MoreVert, "Configure context", tint = Ink)
                         }
                     }
                 }
@@ -149,8 +151,12 @@ internal fun PersonalContextScreen(
                 TextButton(onClick = { conflict = row }) { Text("Review unresolved context change") }
             }
         }
-        Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-            Text("Add Context")
+        Button(
+            onClick = { adding = true },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp).heightIn(min = 48.dp),
+        ) {
+            Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
+            Text("Add Context", Modifier.padding(start = 6.dp))
         }
     }
     conflict?.let { row ->
@@ -245,20 +251,23 @@ private fun ContextEditor(
         }
     }
 
-    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = back, enabled = !saving) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-            }
-            Text(if (row == null) "Add Context" else "Edit Context",
-                style = MaterialTheme.typography.headlineMedium)
-        }
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 20.dp)) {
+        ButlerPageHeading(if (row == null) "Add Context" else "Edit Context", back, enabled = !saving)
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(content, { content = it }, label = { Text("Context") },
-                enabled = !saving, minLines = 4, modifier = Modifier.fillMaxWidth())
+            ButlerFieldLabel("Context")
+            OutlinedTextField(
+                content, { content = it }, enabled = !saving, minLines = 7,
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Context" },
+                shape = RoundedCornerShape(9.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = Surface,
+                    focusedContainerColor = Surface,
+                    unfocusedBorderColor = Outline,
+                ),
+            )
             if (showDates) {
                 OutlinedTextField(start, { start = it }, label = { Text("Start date (YYYY-MM-DD)") })
                 OutlinedTextField(end, { end = it }, label = { Text("End date (YYYY-MM-DD)") })
@@ -284,15 +293,33 @@ private fun ContextEditor(
                 }
             }
             error?.let { Text(it, color = Error) }
-            if (row != null) TextButton(onClick = { confirmation = "delete" }, enabled = !saving) {
-                Text("Delete", color = Error)
-            }
         }
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = back, enabled = !saving, modifier = Modifier.weight(1f)) { Text("Cancel") }
-            Button(onClick = { save(draft) }, enabled = !saving && draft != original,
-                modifier = Modifier.weight(1f)) { Text("Save") }
+        Column(
+            Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = { save(draft) },
+                enabled = !saving && draft != original,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                colors = ButtonDefaults.buttonColors(
+                    disabledContainerColor = Forest.copy(alpha = 0.72f),
+                    disabledContentColor = Color.White,
+                ),
+            ) { Text("Save") }
+            OutlinedButton(
+                onClick = back,
+                enabled = !saving,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                border = BorderStroke(1.dp, Outline),
+            ) { Text("Cancel") }
+            if (row != null) {
+                TextButton(
+                    onClick = { confirmation = "delete" },
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text("Delete", color = Error) }
+            }
         }
     }
     if (confirmation == "discard") {

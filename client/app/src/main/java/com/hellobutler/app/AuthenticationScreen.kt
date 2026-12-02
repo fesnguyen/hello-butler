@@ -3,15 +3,19 @@ package com.hellobutler.app
 
 import android.util.Patterns
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -21,14 +25,16 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface as MaterialSurface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,7 +48,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -50,10 +59,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.exceptions.GetCredentialException
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
-import java.io.IOException
 
 private enum class AuthAction { Email, Google }
 
@@ -65,6 +74,7 @@ internal fun AuthenticationScreen(
     authenticating: Boolean,
 ) {
     var registration by rememberSaveable { mutableStateOf(false) }
+    var rememberMe by rememberSaveable { mutableStateOf(false) }
     var email by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
@@ -118,7 +128,8 @@ internal fun AuthenticationScreen(
             emailError != null -> emailFocus.requestFocus()
             passwordError != null -> passwordFocus.requestFocus()
             else -> submit(AuthAction.Email) {
-                if (createAccount) session.register(address, secret) else session.login(address, secret)
+                if (createAccount) session.register(address, secret)
+                else session.login(address, secret, remember = rememberMe)
             }
         }
     }
@@ -135,25 +146,25 @@ internal fun AuthenticationScreen(
     BackHandler(enabled = registration && !busy, onBack = ::switchMode)
 
     Column(
-        modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        IdentityMark(height = 104)
+        IdentityMark(height = 100)
         Text(
             text = if (registration) "Create your account" else "Hello Butler",
-            style = MaterialTheme.typography.headlineLarge,
+            style = MaterialTheme.typography.displayLarge,
             color = Ink,
-            modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
         )
-        Text("A personal butler for your day", modifier = Modifier.padding(bottom = 16.dp))
-        Card(
+        Text("A personal butler for your day", modifier = Modifier.padding(bottom = 20.dp))
+        MaterialSurface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = Surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            color = Surface,
+            border = BorderStroke(1.dp, SubtleBorder),
         ) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(horizontal = 18.dp, vertical = 20.dp)) {
                 // Google stays busy from opening the picker through backend verification.
                 OutlinedButton(
                     onClick = {
@@ -161,20 +172,34 @@ internal fun AuthenticationScreen(
                             requestError = "Google sign-in is not configured"
                         } else {
                             submit(AuthAction.Google) {
-                                session.google(googleSignIn::getIdToken)
+                                session.google(remember = registration || rememberMe, pickIdToken = googleSignIn::getIdToken)
                             }
                         }
                     },
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.outlinedButtonColors(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    border = BorderStroke(1.dp, Outline),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Forest),
                 ) {
                     if (pending == AuthAction.Google) AuthProgress()
-                    else Text("Continue with Google")
+                    else {
+                        Image(painterResource(R.drawable.google_sign_in), null, Modifier.size(18.dp))
+                        Text("Continue with Google", Modifier.padding(start = 12.dp))
+                    }
                 }
-                Text("or use email", color = Ink, fontSize = 14.sp)
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    HorizontalDivider(Modifier.weight(1f), color = SubtleBorder)
+                    Text("or use email", style = MaterialTheme.typography.bodyMedium)
+                    HorizontalDivider(Modifier.weight(1f), color = SubtleBorder)
+                }
 
                 // Email credentials and their inline validation.
+                ButlerFieldLabel("Email", color = Ink)
+
                 OutlinedTextField(
                     value = email,
                     onValueChange = {
@@ -182,11 +207,13 @@ internal fun AuthenticationScreen(
                         emailError = null
                         requestError = null
                     },
-                    modifier = Modifier.fillMaxWidth().focusRequester(emailFocus),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp).focusRequester(emailFocus),
                     enabled = !busy,
-                    label = { Text("Email") },
+                    placeholder = { Text("Email") },
+                    shape = RoundedCornerShape(6.dp),
+                    colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Outline),
                     isError = emailError != null,
-                    supportingText = { emailError?.let { Text(it, color = Error) } },
+                    supportingText = emailError?.let { message -> { Text(message, color = Error) } },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Email,
                         imeAction = ImeAction.Next,
@@ -194,6 +221,7 @@ internal fun AuthenticationScreen(
                     keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }),
                     singleLine = true,
                 )
+                ButlerFieldLabel("Password", color = Ink)
                 OutlinedTextField(
                     value = password,
                     onValueChange = {
@@ -201,14 +229,16 @@ internal fun AuthenticationScreen(
                         passwordError = null
                         requestError = null
                     },
-                    modifier = Modifier.fillMaxWidth().focusRequester(passwordFocus),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).focusRequester(passwordFocus),
                     enabled = !busy,
-                    label = { Text("Password") },
+                    placeholder = { Text("Password") },
+                    shape = RoundedCornerShape(6.dp),
+                    colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Outline),
                     isError = passwordError != null,
-                    supportingText = {
-                        val error = passwordError
-                        if (error != null) Text(error, color = Error)
-                        else if (registration) Text("Use at least 8 characters", color = Ink)
+                    supportingText = when {
+                        passwordError != null -> ({ Text(passwordError.orEmpty(), color = Error) })
+                        registration -> ({ Text("Use at least 8 characters", color = Ink) })
+                        else -> null
                     },
                     visualTransformation =
                         if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -229,19 +259,33 @@ internal fun AuthenticationScreen(
                     keyboardActions = KeyboardActions(onDone = { submitEmail() }),
                     singleLine = true,
                 )
+                if (!registration) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 6.dp)
+                            .heightIn(min = 48.dp)
+                            .toggleable(rememberMe, enabled = !busy, role = Role.Checkbox) { rememberMe = it },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = rememberMe, onCheckedChange = null, enabled = !busy)
+                        Column(Modifier.padding(start = 12.dp)) {
+                            Text("Remember me", style = MaterialTheme.typography.titleMedium)
+                            Text("Stay signed in on this device", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
                 requestError?.let { Text(it, color = Error, fontSize = 14.sp) }
 
                 // Submit the form or switch modes without losing the email.
                 Button(
                     onClick = ::submitEmail,
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp).heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Forest),
                 ) {
-                    if (pending == AuthAction.Email) AuthProgress()
+                    if (pending == AuthAction.Email) AuthProgress(Color.White)
                     else Text(if (registration) "Create account" else "Sign in")
                 }
-                TextButton(onClick = ::switchMode, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                TextButton(onClick = ::switchMode, modifier = Modifier.fillMaxWidth().padding(top = 4.dp), enabled = !busy) {
                     Text(if (registration) "Back to sign in" else "Create account", color = Forest)
                 }
             }
@@ -251,8 +295,8 @@ internal fun AuthenticationScreen(
 
 /** Indicate the currently pending authentication action. */
 @Composable
-private fun AuthProgress() {
-    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Forest, strokeWidth = 2.dp)
+private fun AuthProgress(color: Color = Forest) {
+    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = color, strokeWidth = 2.dp)
 }
 
 /** Keep provider failures distinct from email credentials and expose only safe messages. */
