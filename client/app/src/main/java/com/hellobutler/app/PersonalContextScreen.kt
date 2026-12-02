@@ -1,7 +1,16 @@
-// Presents the shared Personal Context and Preferences list with offline editing.
+// Presents one Personal Context collection and its offline editor.
 package com.hellobutler.app
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface as MaterialSurface
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,21 +43,13 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 
-private val categories = linkedMapOf(
-    "personal_information" to "Personal information",
-    "preference" to "Preferences",
-    "routine" to "Routines",
-    "commitment" to "Commitments",
-    "temporary" to "Temporary circumstances",
-)
 private val weekdays = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
-/** Show cached records and open the same editor from All and Preferences. */
+/** Show cached records and open the same editor for learned and manually entered information. */
 @Composable
 internal fun PersonalContextScreen(
     repository: ButlerRepository,
     active: AppState.Active,
-    preferences: Boolean,
     onBack: () -> Unit,
     initialEditId: String? = null,
     initialValue: ContextValue? = null,
@@ -60,82 +61,96 @@ internal fun PersonalContextScreen(
     val refreshErrors by repository.contextErrors.collectAsState()
     val connected by repository.onlineState.collectAsState()
     val scope = rememberCoroutineScope()
-    var filter by rememberSaveable { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<LocalContext?>(null) }
-    var adding by rememberSaveable { mutableStateOf(false) }
-    var conflict by remember { mutableStateOf<LocalContext?>(null) }
-    LaunchedEffect(initialEditId, rows) {
-        if (initialEditId != null && editing == null) {
-            editing = rows.firstOrNull { it.id == initialEditId }
+    var editId by rememberSaveable { mutableStateOf(initialEditId) }
+    var editingJson by rememberSaveable(editId) { mutableStateOf<String?>(null) }
+    val editing = remember(editingJson) {
+        editingJson?.let { backendJson.decodeFromString(LocalContext.serializer(), it) }
+    }
+    // Keep the revision from when editing opened, even if synchronization publishes a new row.
+    LaunchedEffect(editId, rows) {
+        if (editingJson == null) {
+            rows.firstOrNull { it.id == editId }?.let {
+                editingJson = backendJson.encodeToString(LocalContext.serializer(), it)
+            }
         }
     }
-    LaunchedEffect(initialValue) {
-        if (initialValue != null) adding = true
-    }
-    if (editing != null || adding) {
-        ContextEditor(repository, active, editing, filter, initialValue) {
-            editing = null
-            adding = false
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var conflict by remember { mutableStateOf<LocalContext?>(null) }
+    if (editing != null || adding || (initialValue != null && initialEditId == null)) {
+        val directEntry = initialEditId != null || initialValue != null
+        ContextEditor(repository, active, editing, initialValue) {
+            if (directEntry) onBack() else {
+                editId = null
+                adding = false
+            }
         }
         return
     }
 
     BackHandler(onBack = onBack)
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        // The navigation and filter stay fixed while the cached groups scroll.
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onBack) { Text("Back") }
-            TextButton(onClick = { adding = true }) { Text("Add") }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+            }
+            Text("Personal Context", style = MaterialTheme.typography.headlineMedium)
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Personal Context", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium, color = Ink)
-            TextButton(onClick = { repository.schedule(account) }) { Text("Refresh") }
-        }
+        Text("Your information and preferences that help Butler support you better.",
+            modifier = Modifier.padding(bottom = 12.dp))
         if (!connected || active.offline) Text("Offline · Showing saved records", color = Amber)
-        else refreshErrors[account]?.let { Text(it, color = Error) }
+        else refreshErrors[account]?.let {
+            Text(it, color = Error)
+            TextButton(onClick = { repository.schedule(account) }) { Text("Retry") }
+        }
         if (updates == null) Text("Loading saved records…")
         val visible = rows.mapNotNull { row ->
             val proposal = row.proposal()
             val value = if (proposal?.action == "remove" && row.problem == null) null
             else proposal?.value ?: row.acceptedValue()
             value?.let { row to it }
-        }.filter { !filter || it.second.category == "preference" }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (updates != null && visible.isEmpty() && rows.none { it.problem != null }) {
-                item { TextButton(onClick = { adding = true }) { Text("Add your first record") } }
+                item { Text("No context saved yet.") }
             }
-            for ((category, label) in categories) {
-                val group = visible.filter { it.second.category == category }
-                if (group.isNotEmpty()) item(key = category) { Text(label, color = Forest) }
-                items(group, key = { it.first.id }) { (row, value) ->
-                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                        Text(value.content)
-                        val details = listOfNotNull(
-                            listOfNotNull(value.startDate, value.endDate).distinct().joinToString(" – ")
-                                .ifBlank { null },
-                            value.localTime,
-                            value.weekdays?.joinToString { weekdays[it] },
-                        )
-                        if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Forest)
-                        if (value.suppressed) Text("Occurrence skipped", color = Amber)
-                        when {
-                            row.problem != null -> TextButton(onClick = { conflict = row }) { Text("Resolve conflict") }
-                            else -> {
-                                if (row.operation != null) Text("Pending sync", color = Amber)
-                                TextButton(onClick = { editing = row }) { Text("Edit") }
-                            }
+            items(visible, key = { it.first.id }) { (row, value) ->
+                MaterialSurface(
+                    color = Surface,
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, SubtleBorder),
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                            Text(value.content)
+                            val details = listOfNotNull(
+                                listOfNotNull(value.startDate, value.endDate).distinct().joinToString(" – ")
+                                    .ifBlank { null },
+                                value.localTime,
+                                value.weekdays?.joinToString { weekdays[it] },
+                            )
+                            if (details.isNotEmpty()) Text(details.joinToString(" · "), color = Forest)
+                            if (value.suppressed) Text("Occurrence skipped", color = Amber)
+                            if (row.problem != null) Text("Review sync", color = Error)
+                            else if (row.operation != null) Text("Pending sync", color = Forest)
+                        }
+                        IconButton(onClick = {
+                            if (row.problem != null) conflict = row else editId = row.id
+                        }) {
+                            Icon(Icons.Filled.MoreVert, "Configure context", tint = Forest)
                         }
                     }
                 }
             }
             val hiddenConflicts = rows.filter { row ->
-                row.problem != null && visible.none { it.first.id == row.id } &&
-                    (!filter || row.proposal()?.value?.category == "preference" ||
-                        row.acceptedValue()?.category == "preference")
+                row.problem != null && visible.none { it.first.id == row.id }
             }
             items(hiddenConflicts, key = { it.id }) { row ->
                 TextButton(onClick = { conflict = row }) { Text("Review unresolved context change") }
             }
+        }
+        Button(onClick = { adding = true }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            Text("Add Context")
         }
     }
     conflict?.let { row ->
@@ -158,7 +173,7 @@ internal fun PersonalContextScreen(
                 }) { Text("Keep accepted") }
             },
             confirmButton = {
-                TextButton(onClick = { conflict = null; editing = row }) { Text("Review edit") }
+                TextButton(onClick = { conflict = null; editId = row.id }) { Text("Review edit") }
             },
         )
     }
@@ -170,29 +185,30 @@ private fun ContextEditor(
     repository: ButlerRepository,
     active: AppState.Active,
     row: LocalContext?,
-    preference: Boolean,
     initialValue: ContextValue?,
     onClose: () -> Unit,
 ) {
-    val original = row?.proposal()?.value ?: row?.acceptedValue() ?: initialValue ?: ContextValue(
-        if (preference) "preference" else "personal_information", "",
-    )
+    val original = row?.proposal()?.value ?: row?.acceptedValue()
+        ?: initialValue?.copy(suppressed = false) ?: ContextValue("personal_information", "")
+    val initial = initialValue ?: original
     val scope = rememberCoroutineScope()
-    var category by rememberSaveable { mutableStateOf(original.category) }
-    var content by rememberSaveable { mutableStateOf(original.content) }
-    var start by rememberSaveable { mutableStateOf(original.startDate.orEmpty()) }
-    var end by rememberSaveable { mutableStateOf(original.endDate.orEmpty()) }
-    var time by rememberSaveable { mutableStateOf(original.localTime.orEmpty()) }
+    val category = initial.category
+    var content by rememberSaveable { mutableStateOf(initial.content) }
+    var start by rememberSaveable { mutableStateOf(initial.startDate.orEmpty()) }
+    var end by rememberSaveable { mutableStateOf(initial.endDate.orEmpty()) }
+    var time by rememberSaveable { mutableStateOf(initial.localTime.orEmpty()) }
     var days by rememberSaveable {
-        mutableStateOf((original.weekdays.orEmpty()).fold(0) { mask, day -> mask or (1 shl day) })
+        mutableStateOf((initial.weekdays.orEmpty()).fold(0) { mask, day -> mask or (1 shl day) })
     }
-    var suppressed by rememberSaveable { mutableStateOf(original.suppressed) }
-    var bounded by rememberSaveable { mutableStateOf(start.isNotEmpty() || end.isNotEmpty()) }
+    var suppressed by rememberSaveable { mutableStateOf(initial.suppressed) }
     var confirmation by rememberSaveable { mutableStateOf<String?>(null) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
-    val showDates = bounded || category in setOf("temporary", "commitment") || original.exceptionTo != null
-    val showSchedule = category in setOf("routine", "commitment") || original.localTime != null
+    val showDates = start.isNotEmpty() || end.isNotEmpty() ||
+        initial.startDate != null || initial.endDate != null ||
+        category in setOf("temporary", "commitment") || initial.exceptionTo != null
+    val showSchedule = category in setOf("routine", "commitment") ||
+        initial.localTime != null || !initial.weekdays.isNullOrEmpty()
     val draft = ContextValue(
         category, content,
         start.trim().takeIf { showDates && it.isNotEmpty() },
@@ -200,7 +216,7 @@ private fun ContextEditor(
         time.trim().takeIf { showSchedule && it.isNotEmpty() },
         weekdays.indices.filter { days and (1 shl it) != 0 }
             .takeIf { showSchedule && it.isNotEmpty() },
-        original.exceptionTo,
+        initial.exceptionTo,
         suppressed,
     )
 
@@ -230,39 +246,31 @@ private fun ContextEditor(
     }
 
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = back) { Text("Back") }
-            TextButton(onClick = { save(draft) }, enabled = !saving) { Text("Save") }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = back, enabled = !saving) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+            }
+            Text(if (row == null) "Add Context" else "Edit Context",
+                style = MaterialTheme.typography.headlineMedium)
         }
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(if (row == null) "Add context" else "Edit context", color = Forest)
-            for ((key, label) in categories) {
-                TextButton(onClick = { category = key }, enabled = category != key && original.exceptionTo == null) {
-                    Text(label)
-                }
-            }
-            OutlinedTextField(content, { content = it }, label = { Text("In your own words") },
-                minLines = 3, modifier = Modifier.fillMaxWidth())
-            if (category !in setOf("temporary", "commitment") && original.exceptionTo == null) {
-                TextButton(onClick = { bounded = !bounded }) {
-                    Text(if (bounded) "Use no date limits" else "Limit to specific dates")
-                }
-            }
+            OutlinedTextField(content, { content = it }, label = { Text("Context") },
+                enabled = !saving, minLines = 4, modifier = Modifier.fillMaxWidth())
             if (showDates) {
                 OutlinedTextField(start, { start = it }, label = { Text("Start date (YYYY-MM-DD)") })
                 OutlinedTextField(end, { end = it }, label = { Text("End date (YYYY-MM-DD)") })
             }
-            if (original.exceptionTo != null) {
+            if (initial.exceptionTo != null) {
                 TextButton(onClick = { suppressed = !suppressed }) {
                     Text(if (suppressed) "Restore this occurrence" else "Skip this occurrence")
                 }
             }
             if (showSchedule) {
                 OutlinedTextField(time, { time = it }, label = { Text("Local time (HH:MM)") })
-                if (original.exceptionTo == null) {
+                if (initial.exceptionTo == null) {
                     weekdays.chunked(4).forEachIndexed { group, names ->
                         Row {
                             names.forEachIndexed { index, name ->
@@ -279,18 +287,29 @@ private fun ContextEditor(
             if (row != null) TextButton(onClick = { confirmation = "delete" }, enabled = !saving) {
                 Text("Delete", color = Error)
             }
-            TextButton(onClick = back) { Text("Cancel") }
+        }
+        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = back, enabled = !saving, modifier = Modifier.weight(1f)) { Text("Cancel") }
+            Button(onClick = { save(draft) }, enabled = !saving && draft != original,
+                modifier = Modifier.weight(1f)) { Text("Save") }
         }
     }
-    confirmation?.let { action ->
+    if (confirmation == "discard") {
+        UnsavedChangesDialog(
+            onKeepEditing = { confirmation = null },
+            onDiscard = { confirmation = null; onClose() },
+        )
+    }
+    if (confirmation == "delete") {
         AlertDialog(
             onDismissRequest = { confirmation = null },
-            title = { Text(if (action == "delete") "Delete this record?" else "Discard your draft?") },
-            text = if (action == "delete") ({ Text(original.content) }) else null,
-            dismissButton = { TextButton(onClick = { confirmation = null }) { Text("Keep editing") } },
+            title = { Text("Delete this record?") },
+            text = { Text(original.content) },
+            dismissButton = { TextButton(onClick = { confirmation = null }) { Text("Cancel") } },
             confirmButton = {
-                Button(onClick = { confirmation = null; if (action == "delete") save(null) else onClose() }) {
-                    Text(if (action == "delete") "Delete" else "Discard")
+                Button(onClick = { confirmation = null; save(null) }) {
+                    Text("Delete")
                 }
             },
         )

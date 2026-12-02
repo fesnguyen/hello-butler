@@ -36,6 +36,7 @@ class ButlerContext:
     history: tuple[HistoryMessage, ...]
     clarification: str | None = None
     events: tuple[EventRecord, ...] = ()
+    about_me: str | None = None
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,7 @@ def build_interaction_context(
                 "local_time": context.local_now.time().isoformat(),
                 "timezone": context.timezone,
             },
-            "user_profile": {"display_name": context.display_name},
+            "user_profile": {"display_name": context.display_name, "about_me": context.about_me},
             "applicable_context": [
                 record.model_dump(mode="json") for record in context.applicable_context
             ],

@@ -113,11 +113,24 @@ class SessionManager internal constructor(
     /** Load the accepted Settings profile using the captured account's credential. */
     suspend fun profile(): ProfileResponse = useProfile { api.getProfile(it) }
 
-    /** Write the display name against the version the user edited. */
-    suspend fun updateProfile(profileVersion: Int, displayName: String?): ProfileResponse =
-        useProfile {
-            api.updateProfile(it, ProfileUpdate(displayName?.trim()?.ifBlank { null }, profileVersion))
-        }
+    /** Write editable fields against the version the user reviewed. */
+    suspend fun updateProfile(
+        profileVersion: Int,
+        displayName: String?,
+        timezone: String? = null,
+        aboutMe: String? = null,
+        email: String? = null,
+        emailChangeCode: String? = null,
+    ): ProfileResponse = useProfile {
+        api.updateProfile(it, ProfileUpdate(displayName, profileVersion, timezone, aboutMe, email, emailChangeCode))
+    }
+
+    /** Deliver a mailbox challenge using the active account's session and reauthentication proof. */
+    suspend fun requestEmailChange(request: EmailChangeRequest) {
+        val active = state.value as? AppState.Active
+            ?: throw CancellationException("Account session ended")
+        authenticated(active) { api.requestEmailChange(it, request) }
+    }
 
     /** Hide private data now and let the application finish best-effort server revocation. */
     fun logout() {

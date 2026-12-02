@@ -259,3 +259,105 @@ async def test_google_transport_failure_is_distinct_from_rejected_proof(client, 
     assert (await client.post("/auth/google", json=request)).status_code == 503
     monkeypatch.setattr(auth, "verify_oauth2_token", rejected)
     assert (await client.post("/auth/google", json=request)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_edit_profile_and_verify_new_mailbox(client, monkeypatch):
+    """A version-bound mailbox proof changes sign-in only for the authenticated account."""
+    from app.main import settings
+
+    account = await register(client)
+    old_email = account["profile"]["email"]
+    new_email = f"new-{uuid4()}@example.com"
+    headers = bearer(account)
+    sent = []
+    monkeypatch.setattr(settings, "profile_smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "profile_smtp_sender", "butler@example.com")
+    monkeypatch.setattr(
+        auth, "send_email_challenge", lambda _, old, new, code: sent.append((old, new, code))
+    )
+
+    endpoint = "/account/profile"
+    change = {"email": new_email, "profile_version": 1}
+    unverified = await client.put(endpoint, headers=headers, json=change)
+    assert unverified.status_code == 422
+    assert (
+        await client.put(endpoint, headers=headers, json={"timezone": "Bogus/Zone", **change})
+    ).status_code == 422
+
+    challenge_url = endpoint + "/email-change"
+    rejected = await client.post(challenge_url, headers=headers, json={**change, "password": "bad"})
+    assert rejected.status_code == 403
+    assert not sent
+    challenge = await client.post(
+        challenge_url, headers=headers, json={**change, "password": PASSWORD}
+    )
+    assert challenge.status_code == 204
+    assert sent[0][:2] == (old_email, new_email)
+    assert (await client.get(endpoint, headers=headers)).json()["email"] == old_email
+
+    proof = {"email_change_code": sent[0][2], "profile_version": 1}
+    wrong_destination = await client.put(
+        endpoint, headers=headers, json={**proof, "email": f"other-{uuid4()}@example.com"}
+    )
+    assert wrong_destination.status_code == 422
+    accepted = await client.put(
+        endpoint,
+        headers=headers,
+        json={**proof, **change, "timezone": "Asia/Bangkok", "about_me": "  I enjoy hiking.  "},
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["email"] == new_email
+    assert accepted.json()["id"] == account["profile"]["id"]
+    assert accepted.json()["timezone"] == "Asia/Bangkok"
+    assert accepted.json()["about_me"] == "I enjoy hiking."
+    assert (
+        await client.put(endpoint, headers=headers, json={**proof, **change})
+    ).status_code == 409
+    assert (await client.get(endpoint, headers=headers)).json() == accepted.json()
+    for address, expected in ((old_email, 401), (new_email, 200)):
+        login = await client.post("/auth/login", json={"email": address, "password": PASSWORD})
+        assert login.status_code == expected
+
+
+@pytest.mark.asyncio
+async def test_email_change_keeps_existing_google_subject(client, monkeypatch):
+    """Only the account's bound Google identity can authorize mailbox verification."""
+    from app.main import settings
+
+    old_email = f"google-{uuid4()}@example.com"
+    new_email = f"alternate-{uuid4()}@example.com"
+    subject = str(uuid4())
+    sent = []
+
+    async def google_identity(token, _settings):
+        return (subject if token == "owner" else str(uuid4())), old_email
+
+    monkeypatch.setattr(auth, "verified_google_identity", google_identity)
+    monkeypatch.setattr(settings, "profile_smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "profile_smtp_sender", "butler@example.com")
+    monkeypatch.setattr(auth, "send_email_challenge", lambda _, old, new, code: sent.append(code))
+
+    signed_in = await client.post("/auth/google", json={"id_token": "owner"})
+    assert signed_in.status_code == 200
+    account = signed_in.json()
+    assert account["profile"]["requires_google_reauthentication"] is True
+    headers = bearer(account)
+    change = {"email": new_email, "profile_version": 1}
+
+    for token, expected in (("different-subject", 403), ("owner", 204)):
+        challenge = await client.post(
+            "/account/profile/email-change",
+            headers=headers,
+            json={**change, "google_id_token": token},
+        )
+        assert challenge.status_code == expected
+    saved = await client.put(
+        "/account/profile", headers=headers, json={**change, "email_change_code": sent[0]}
+    )
+    assert saved.status_code == 200
+    assert saved.json()["email"] == new_email
+
+    signed_in_again = await client.post("/auth/google", json={"id_token": "owner"})
+    assert signed_in_again.status_code == 200
+    assert signed_in_again.json()["profile"] == saved.json()

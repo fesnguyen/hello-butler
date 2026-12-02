@@ -10,7 +10,7 @@ Use the [shared UI conventions](UI_DESIGN.md). The approved main screen treatmen
 
 | Position | Daily Events screen | Event editor |
 |---|---|---|
-| Header | Butler identity, weekday and date, Add Event and Profile dropdown | Back, **New event** or **Event details** |
+| Header | Butler identity, informational local weekday and date, Add Event and Profile dropdown | Back, **New event** or **Event details** |
 | Scroll body | Timed rows in ascending schedule order, then Anytime rows in stable order. Time or approximate label on leading edge, title/description center, status and Configure on trailing edge. Reminder lead visible below title. **Upcoming** section follows, with date and Ongoing labels | Title, multiline description, local date, optional start, optional duration or end with clear action, classification, reminder toggle/lead. For existing achievable events show selected **Completed**/**Not completed** and unknown state when unset. For briefing events show delivery state and **View briefing** |
 | Footer | Empty state offers **Add event**. Refresh feedback is inline, cached plan stays visible. Upcoming has its own empty state | **Cancel**, **Save**. Existing records offer **Cancel event** and **Delete** as separate actions, with explicit confirmation. Footer stays reachable above IME and system insets |
 
@@ -21,7 +21,7 @@ Read-only text and playback for a briefing use the shared detail surface. Config
 ~~~text
 +-------------------------------------+    +------------------------------------+
 | [Back] Daily Events          [Add]  |    | [Back] Edit event                  |
-|     [<]  Monday, 30 November  [>]   |    +------------------------------------+
+|     Monday, 30 November             |    +------------------------------------+
 +-------------------------------------+    | Title       [ Morning exercise  ]  |
 | Today                      scroll   |    | Description [                   ]  |
 | 06:30–06:45  Morning exercise  [⋮]  |    | Date        [ 30 November       ]  |
@@ -85,7 +85,7 @@ A Daily Event owns title, description, date, optional start/end/duration, achiev
 
 Approved decisions (product approval, 2026-12-01): event blocks appear immediately after creation in this milestone. Timeline order uses scheduled start, then a deterministic tie-breaker (event ID); Anytime events follow timed events in a stable order (title, then ID). Events with a known end become eligible for automatic achievement resolution after their end; automatic execution belongs to the next milestone. Events without an end require manual achievement updates. Users may correct achievement at any time. Converting an existing event between achievable and assistance classifications is not supported. Daily Events never extend overnight: start and end must share the same local calendar day, and cross-midnight schedules are rejected rather than split. Pending clarification eligibility is unchanged. Achievable events track unknown/completed/not completed independently of active/cancelled/deleted lifecycle. Non-achievable assistance events track delivery without completion actions. Preserve achievement on ordinary edits and reschedules. Where a work routine has distinct sessions, give each its own event ID. Changing the first cannot complete the second. Conversion of an existing event's classification requires product approval.
 
-Upcoming includes future time-bound context and Ongoing context extending beyond today, evaluated in the user's local date. Context ending today still influences planning today. Upcoming is derived, and an entry such as a day-off period may influence planning without becoming a Daily Event.
+Upcoming presents individual plain-language commitments in a vertical list, with relative dates and ranges based on the profile timezone (device timezone until selected). Upcoming includes future time-bound context and Ongoing context extending beyond today, evaluated in the user's local date. Context ending today still influences planning today. Upcoming is derived, and an entry such as a day-off period may influence planning without becoming a Daily Event.
 
 ## API and synchronization contract
 

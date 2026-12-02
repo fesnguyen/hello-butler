@@ -12,9 +12,11 @@ import androidx.room.Index
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.Serializable
 
 /** Keeps an accepted context revision alongside an optional separate local intention. */
 @Entity(primaryKeys = ["account", "id"])
+@Serializable
 internal data class LocalContext(
     val account: String,
     val id: String,

@@ -27,7 +27,6 @@ import retrofit2.HttpException
 import java.io.File
 import java.time.LocalDate
 import java.time.Instant
-import java.time.ZoneId
 import java.util.UUID
 
 internal val unresolvedInteractionStates = setOf("pending", "accepted", "processing", "retry", "cancelling")
@@ -260,7 +259,7 @@ internal class ButlerRepository(
         write(active) { account -> mergeEventSnapshot(account, snapshot) }
         val upcoming = try {
             session.authenticated(active) {
-                api.upcoming(it, day.toString(), day.plusDays(30).toString())
+                api.upcoming(it, day.plusDays(1).toString(), day.plusDays(30).toString())
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -338,7 +337,7 @@ internal class ButlerRepository(
                 .filter { it.isNotBlank() }.distinct()
             dao.putRequest(
                 LocalInteraction(
-                    account, id, text, path, ZoneId.systemDefault().id, timestamp,
+                    account, id, text, path, active.profile.localZone().id, timestamp,
                     supersedes = superseded.takeIf { it.isNotEmpty() }?.joinToString(","),
                 ),
             )

@@ -1,32 +1,36 @@
 # 02 · User Settings
 
-Profile lets the user edit their display name and view account email. It is reached through the Profile icon dropdown on the main screen. The dropdown also opens unified Personal Context and terminates the session through Log out. Preferences and other learned or manually entered user information belong to the same Personal Context collection, not a separate Preferences setting. [Authentication](01_AUTHENTICATION.md) owns session invalidation and [Personal Context](03_PERSONAL_CONTEXT.md) owns the unified collection.
+The main profile dropdown opens Profile or the unified [Personal Context](03_PERSONAL_CONTEXT.md) collection and provides Log out. [Authentication](01_AUTHENTICATION.md) owns session invalidation.
 
-## Layout and controls
+## Profile editor
 
-Use the [shared visual design](UI_DESIGN.md). The examples illustrate the arrangement.
+Use the [shared visual design](UI_DESIGN.md) with a compact back header, scrollable labeled fields and explicit Cancel and Save actions.
 
 ~~~text
-Profile
 [Back] Profile
 
-Name       [ Ada               ]
-Email      ada@example.com
+Display name    [ Ada                  ]
+Email           [ ada@example.com      ]
+Timezone        [ Asia/Bangkok         ]
+About me        [ I work from home ... ]
 
-[Cancel]                       [Save]
-
+[Cancel]                          [Save]
 ~~~
 
-Use one scroll column with a fixed app bar, compact account identity card and fixed Cancel/Save actions above system and keyboard insets. Keep Save reachable, disable it when no valid change exists, and retain the draft with inline feedback when saving fails. Back or Cancel with unsaved changes opens a Keep editing / Discard confirmation. Log out is only in the main profile dropdown, not on this editor or a generic settings page. On a version conflict, reload the accepted name and version while keeping the draft. Let the user review and explicitly retry Save. Show loading on first fetch, keep loaded values during refresh, and indicate when the displayed balance is cached. Email is read-only with an accessible label. Personal Context is owned by the separate unified destination reached from the dropdown.
+All four fields are editable. Display name is optional and limited to 120 characters. About me is optional, multiline and limited to 10,000 characters. Trim both fields and store blank values as absent. Butler receives About me through the existing Context Builder as profile information. Use an IANA timezone selector. Until a zone is saved, use the device timezone for Today, Upcoming and new interactions.
 
-## Account and device ownership
+Save uses the accepted profile version. On conflict, reload the accepted version and retain the draft for review. Validation and network failure leave the draft intact. Back or Cancel opens **Unsaved changes** only for a changed draft, with **Keep editing** and **Discard changes** actions.
 
-The backend owns the accepted profile and balance. Trim the optional display name, limit it to 120 characters, and use neutral address when absent. Save only submitted writable fields and reject stale changes to the same field rather than overwriting a newer accepted edit. Balance changes are backend-owned, idempotent by operation identity and auditable. Repeat viewing or replay of existing content does not incur a generation charge. See the [decision register](README.md#open-product-decisions) for allowances and charging policy.
+## Email verification
 
-Device and delivery preferences are outside the ordinary Profile responsibilities. If later approved, they require an explicit destination rather than a general Settings domain.
+Changing the account email requires online reauthentication using the existing password or a verified Google proof for the account's existing provider subject. Send a single-use verification code to the new email address with a 15-minute expiry, and notify the accepted address. A one-minute resend delay limits repeat deliveries. Before accepting the profile update, validate the code, account, destination, expiry, version and uniqueness. The general profile endpoint cannot accept an unverified email change.
+
+A successful edit preserves the account ID and established session ownership. Email/password sign-in uses the new address immediately. Google sign-in continues to resolve the same immutable provider subject, with its provider email and sign-in credentials remaining under Google ownership. Matching an email does not link providers. When email delivery is unavailable, retain the draft and report the failure.
 
 ## Acceptance scenarios
 
-- **Given** a loaded account, **when** the name is saved, **then** the accepted profile refreshes and the payload cannot edit email or credits.
-- **Given** a rejected save, **when** the server returns an error, **then** the screen retains the draft and offers a valid retry.
-- **Given** the user opens Personal Context from the dropdown, **when** they edit a record and return, **then** its accepted or pending state matches the unified collection.
+- Saving valid name, timezone and About me refreshes the accepted profile.
+- A stale profile save preserves the draft for review of the current version.
+- Email stays unchanged until reauthentication and new-mailbox verification succeed.
+- An expired or reused code, duplicate email or mismatched provider proof cannot change account identity.
+- Back, Cancel and the system back gesture use the same unsaved-change confirmation.

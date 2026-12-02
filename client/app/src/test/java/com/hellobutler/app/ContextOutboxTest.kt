@@ -12,7 +12,7 @@ class ContextOutboxTest {
     private val draft = LocalContext("account", "local")
     private val first = ContextValue("preference", "I prefer tea.")
     private val second = ContextValue("preference", "I prefer coffee.")
-    private val receipt = ContextReceipt("accepted", ContextRecord("server", 1, false, first))
+    private val receipt = ContextReceipt("accepted", record = ContextRecord("server", 1, false, first))
 
     @Test
     fun unsentEditsConsolidateAndUnsentAddsCanBeDeleted() {
@@ -59,14 +59,14 @@ class ContextOutboxTest {
         val accepted = ContextRecord("server", 2, false, second)
         val concurrent = accepted.copy(revision = 3, value = first)
         val queued = edited.reconcile(
-            ContextReceipt("accepted", accepted), edited.withAccepted(concurrent),
+            ContextReceipt("accepted", record = accepted), edited.withAccepted(concurrent),
         ) { "second" }
 
         assertEquals(3, queued.revision)
         assertEquals(first, queued.acceptedValue())
         assertEquals(ContextChange("update", "server", 2, newest), queued.outgoingChange())
         val conflict = queued.reconcile(
-            ContextReceipt("conflict", concurrent, "The record changed"), queued,
+            ContextReceipt("conflict", record = concurrent, reason = "The record changed"), queued,
         ) { error("A rejected operation must wait for review") }
         assertEquals(newest, conflict.proposal()?.value)
         assertEquals("The record changed", conflict.problem)
@@ -79,7 +79,7 @@ class ContextOutboxTest {
         val submitted = checkNotNull(saved.stage(second, "first")).copy(submitted = true)
         val deleted = checkNotNull(submitted.stage(null, "ignored"))
         val conflict = deleted.reconcile(
-            ContextReceipt("conflict", receipt.record, "The record changed"), deleted,
+            ContextReceipt("conflict", record = receipt.record, reason = "The record changed"), deleted,
         ) { error("A rejected operation must wait for review") }
 
         assertEquals("remove", conflict.proposal()?.action)

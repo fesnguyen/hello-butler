@@ -135,7 +135,7 @@ class SessionManagerTest {
         started.await()
         manager.logout()
         manager.login("b", "password")
-        receipt.complete(ContextReceipt("accepted", ContextRecord("saved", 1, false)))
+        receipt.complete(ContextReceipt("accepted", record = ContextRecord("saved", 1, false)))
 
         assertTrue(pending.await().exceptionOrNull() is CancellationException)
         assertEquals("b", (manager.state.value as AppState.Active).profile.id)
@@ -253,6 +253,9 @@ class SessionManagerTest {
         override suspend fun refresh(request: RefreshRequest) = rotate(request)
         override suspend fun logout(request: RefreshRequest) = revoke(request)
         override suspend fun getProfile(authorization: String) = read(authorization)
+        override suspend fun requestEmailChange(authorization: String, request: EmailChangeRequest) =
+            error("Unexpected email verification")
+
         override suspend fun updateProfile(authorization: String, request: ProfileUpdate) =
             save(authorization, request)
     }

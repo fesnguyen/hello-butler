@@ -3,10 +3,14 @@
 import hashlib
 import logging
 import secrets
+import smtplib
+import ssl
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
 from typing import Annotated, Any, cast
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import jwt
 from argon2 import PasswordHasher
@@ -87,18 +91,42 @@ class RefreshRequest(BaseModel):
 
 
 class ProfileUpdate(BaseModel):
-    """Accept only display-name changes against a known profile version."""
+    """Accept submitted profile fields against a known version."""
 
     display_name: str | None = Field(default=None, max_length=120)
+    timezone: str | None = Field(default=None, max_length=80)
+    about_me: str | None = Field(default=None, max_length=10000)
+    email: EmailStr | None = None
+    email_change_code: str | None = Field(default=None, max_length=64)
     profile_version: int = Field(gt=0)
 
-    @field_validator("display_name")
+    @field_validator("display_name", "about_me")
     @classmethod
-    def normalize_display_name(cls, value: str | None) -> str | None:
-        """Store blank display names as absent."""
+    def normalize_profile_text(cls, value: str | None) -> str | None:
+        """Store blank optional profile text as absent."""
         return (value.strip() or None) if value is not None else None
 
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str | None) -> str | None:
+        """Accept only zones the backend can use for local reasoning."""
+        if value is not None:
+            try:
+                ZoneInfo(value)
+            except (ValueError, ZoneInfoNotFoundError):
+                raise ValueError("Choose a valid timezone") from None
+        return value
+
     model_config = {"extra": "forbid"}
+
+
+class EmailChangeRequest(BaseModel):
+    """Request a mailbox challenge after proving the existing sign-in credential."""
+
+    email: EmailStr
+    profile_version: int = Field(gt=0)
+    password: str | None = Field(default=None, max_length=1024)
+    google_id_token: str | None = Field(default=None, max_length=8192)
 
 
 class ProfileResponse(BaseModel):
@@ -108,6 +136,9 @@ class ProfileResponse(BaseModel):
     email: str
     display_name: str | None
     profile_version: int
+    timezone: str | None = None
+    about_me: str | None = None
+    requires_google_reauthentication: bool = False
 
 
 class SessionResponse(BaseModel):
@@ -184,6 +215,9 @@ def profile_response(account: Account) -> ProfileResponse:
         email=account.email,
         display_name=account.display_name,
         profile_version=account.profile_version,
+        timezone=account.timezone,
+        about_me=account.about_me,
+        requires_google_reauthentication=account.password_hash is None,
     )
 
 
@@ -323,14 +357,8 @@ async def login(
     return result
 
 
-@router.post("/auth/google", response_model=SessionResponse)
-async def google_login(
-    request: GoogleRequest,
-    session: AuthSession,
-    settings: AuthSettings,
-) -> SessionResponse:
-    """Resolve a verified Google identity without merging accounts by email."""
-    # 1. Verify the provider proof off the event loop.
+async def verified_google_identity(id_token: str, settings: Settings) -> tuple[str, str]:
+    """Validate a Google proof before using its stable subject or claimed address."""
     if not settings.google_oauth_client_id:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -341,7 +369,7 @@ async def google_login(
             dict[str, object],
             await run_in_threadpool(
                 verify_oauth2_token,  # pyright: ignore[reportUnknownArgumentType]
-                request.id_token,
+                id_token,
                 requests.Request(),
                 settings.google_oauth_client_id,
             ),
@@ -376,7 +404,18 @@ async def google_login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Google identity rejected",
         )
-    email = email.strip().lower()
+    return subject, email.strip().lower()
+
+
+@router.post("/auth/google", response_model=SessionResponse)
+async def google_login(
+    request: GoogleRequest,
+    session: AuthSession,
+    settings: AuthSettings,
+) -> SessionResponse:
+    """Resolve a verified Google identity without merging accounts by email."""
+    # 1. Verify the provider proof off the event loop.
+    subject, email = await verified_google_identity(request.id_token, settings)
 
     # 2. Reuse the provider identity or create an account only for an unused email.
     identity = await session.scalar(
@@ -497,24 +536,168 @@ async def get_profile(account: Account = Depends(resolve_bearer_account)) -> Pro
     return profile_response(account)
 
 
+def email_change_digest(account_id: UUID, version: int, address: str, code: str) -> str:
+    """Bind an opaque mailbox code to its account, profile revision and destination."""
+    return hashlib.sha256(f"{account_id}\0{version}\0{address}\0{code}".encode()).hexdigest()
+
+
+def send_email_challenge(settings: Settings, old: str, new: str, code: str) -> None:
+    """Notify the accepted address and deliver the challenge over authenticated TLS."""
+    with smtplib.SMTP_SSL(
+        settings.profile_smtp_host,
+        settings.profile_smtp_port,
+        timeout=8,
+        context=ssl.create_default_context(),
+    ) as mailer:
+        if settings.profile_smtp_username and settings.profile_smtp_password:
+            mailer.login(
+                settings.profile_smtp_username, settings.profile_smtp_password.get_secret_value()
+            )
+        for recipient, body in (
+            (new, f"Enter this code in Hello Butler within 15 minutes:\n\n{code}"),
+            (old, "A change to your Hello Butler account email was requested."),
+        ):
+            message = EmailMessage()
+            message["From"] = settings.profile_smtp_sender
+            message["To"] = recipient
+            message["Subject"] = "Hello Butler email change"
+            message.set_content(body)
+            try:
+                mailer.send_message(message)
+            except smtplib.SMTPRecipientsRefused:
+                if recipient == new:
+                    raise
+                logger.warning(
+                    "%s",
+                    diagnostic_fields(
+                        component="auth",
+                        phase="email_change",
+                        outcome="failed",
+                        reason="old_address_notice_refused",
+                    ),
+                )
+
+
+@router.post("/account/profile/email-change", status_code=status.HTTP_204_NO_CONTENT)
+async def request_email_change(
+    request: EmailChangeRequest,
+    session: AuthSession,
+    settings: AuthSettings,
+    account: Account = Depends(resolve_bearer_account),
+) -> None:
+    """Reauthenticate the owner and send a new-address verification challenge."""
+    # 1. Verify the sign-in credential already associated with this account.
+    if not settings.profile_smtp_host or not settings.profile_smtp_sender:
+        raise HTTPException(503, "Email verification is unavailable")
+    verified = False
+    if account.password_hash and request.password:
+        try:
+            verified = await run_in_threadpool(
+                passwords.verify, account.password_hash, request.password
+            )
+        except VerifyMismatchError:
+            pass
+    elif account.password_hash is None and request.google_id_token:
+        try:
+            subject, _ = await verified_google_identity(request.google_id_token, settings)
+        except HTTPException as error:
+            if error.status_code == 401:
+                raise HTTPException(403, "Could not verify the sign-in credential") from None
+            raise
+        verified = (
+            await session.scalar(
+                select(ProviderIdentity.id).where(
+                    ProviderIdentity.account_id == account.id,
+                    ProviderIdentity.provider == "google",
+                    ProviderIdentity.subject == subject,
+                )
+            )
+            is not None
+        )
+    if not verified:
+        _log_auth("email_change", "rejected", reason="reauthentication", account_id=account.id)
+        raise HTTPException(403, "Could not verify the sign-in credential")
+
+    # 2. Serialize issues and enforce a resend delay and the current profile version.
+    locked = await session.scalar(
+        select(Account)
+        .where(Account.id == account.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None or locked.profile_version != request.profile_version:
+        raise HTTPException(409, "Profile changed elsewhere")
+    address = str(request.email).lower()
+    if address == locked.email:
+        raise HTTPException(422, "Enter a different email address")
+    if await session.scalar(select(Account.id).where(Account.email == address)) is not None:
+        raise HTTPException(409, "Email is unavailable")
+    instant = now()
+    if locked.email_change_expires_at and locked.email_change_expires_at > (
+        instant + timedelta(minutes=14)
+    ):
+        raise HTTPException(429, "Wait before requesting another code")
+    code = secrets.token_urlsafe(24)
+
+    # 3. Activate the challenge only after the mail service accepts delivery.
+    try:
+        await run_in_threadpool(send_email_challenge, settings, locked.email, address, code)
+    except (OSError, ValueError):
+        _log_auth("email_change", "failed", reason="delivery", account_id=locked.id)
+        raise HTTPException(503, "Email verification is unavailable") from None
+    locked.email_change_digest = email_change_digest(
+        locked.id, locked.profile_version, address, code
+    )
+    locked.email_change_expires_at = instant + timedelta(minutes=15)
+    await session.commit()
+    _log_auth("email_change", "challenge_sent", account_id=account.id)
+
+
 @router.put("/account/profile", response_model=ProfileResponse)
 async def update_profile(
     request: ProfileUpdate,
     session: AuthSession,
     account: Account = Depends(resolve_bearer_account),
 ) -> ProfileResponse:
-    """Accept one edit per expected version and return the row from that exact write."""
-    accepted = await session.scalar(
-        update(Account)
-        .where(Account.id == account.id, Account.profile_version == request.profile_version)
-        .values(display_name=request.display_name, profile_version=Account.profile_version + 1)
-        .returning(Account)
-        .execution_options(populate_existing=True)
+    """Accept the submitted fields and consume any verified email code atomically."""
+    if account.profile_version != request.profile_version:
+        raise HTTPException(409, "Profile changed elsewhere")
+    fields = request.model_dump(
+        include={"display_name", "timezone", "about_me"}, exclude_unset=True
     )
-    if accepted is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Profile changed elsewhere",
+    query = update(Account).where(
+        Account.id == account.id, Account.profile_version == request.profile_version
+    )
+    address = str(request.email).lower() if request.email is not None else account.email
+    if address != account.email:
+        digest = email_change_digest(
+            account.id, request.profile_version, address, request.email_change_code or ""
         )
+        if (
+            not account.email_change_digest
+            or not secrets.compare_digest(account.email_change_digest, digest)
+            or not account.email_change_expires_at
+            or account.email_change_expires_at <= now()
+        ):
+            raise HTTPException(422, "Email verification code is invalid or expired")
+        query = query.where(
+            Account.email_change_digest == digest, Account.email_change_expires_at > now()
+        )
+        fields["email"] = address
+    try:
+        accepted = await session.scalar(
+            query.values(
+                **fields,
+                profile_version=Account.profile_version + 1,
+                email_change_digest=None,
+            )
+            .returning(Account)
+            .execution_options(populate_existing=True)
+        )
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(409, "Email is unavailable") from None
+    if accepted is None:
+        raise HTTPException(409, "Profile changed elsewhere")
     await session.commit()
     return profile_response(accepted)

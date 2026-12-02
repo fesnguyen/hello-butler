@@ -1,6 +1,7 @@
 // Defines auth, profile and connectivity requests and their shared HTTP client.
 package com.hellobutler.app
 
+import java.time.ZoneId
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -48,7 +49,13 @@ data class ProfileResponse(
     val email: String,
     @SerialName("display_name") val displayName: String? = null,
     @SerialName("profile_version") val profileVersion: Int,
-)
+    val timezone: String? = null,
+    @SerialName("about_me") val aboutMe: String? = null,
+    @SerialName("requires_google_reauthentication") val requiresGoogleReauthentication: Boolean = false,
+) {
+    /** Use the accepted account timezone, with the system zone as the initial default. */
+    fun localZone(): ZoneId = timezone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
+}
 
 /** Binds new session credentials to their accepted account and offline expiry. */
 @Serializable
@@ -59,11 +66,24 @@ data class SessionResponse(
     val profile: ProfileResponse,
 )
 
-/** Writes a name only against the accepted version the user edited. */
+/** Submit editable fields and optional mailbox proof against the reviewed profile version. */
 @Serializable
 data class ProfileUpdate(
     @SerialName("display_name") val displayName: String?,
     @SerialName("profile_version") val profileVersion: Int,
+    val timezone: String? = null,
+    @SerialName("about_me") val aboutMe: String? = null,
+    val email: String? = null,
+    @SerialName("email_change_code") val emailChangeCode: String? = null,
+)
+
+/** Request delivery to a new mailbox after proving the current sign-in credential. */
+@Serializable
+data class EmailChangeRequest(
+    val email: String,
+    @SerialName("profile_version") val profileVersion: Int,
+    val password: String? = null,
+    @SerialName("google_id_token") val googleIdToken: String? = null,
 )
 
 /** Binds the app’s connectivity, authentication and Settings calls to the backend. */
@@ -100,7 +120,14 @@ interface BackendApi {
     @GET("account/profile")
     suspend fun getProfile(@Header("Authorization") authorization: String): ProfileResponse
 
-    /** Accept a display-name edit when its base version is current. */
+    /** Start email verification for the current account. */
+    @POST("account/profile/email-change")
+    suspend fun requestEmailChange(
+        @Header("Authorization") authorization: String,
+        @Body request: EmailChangeRequest,
+    )
+
+    /** Accept an edit when its base version and any mailbox verification are valid. */
     @PUT("account/profile")
     suspend fun updateProfile(
         @Header("Authorization") authorization: String,

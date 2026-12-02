@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     access_token_minutes: int = Field(default=15, gt=0)
     refresh_session_days: int = Field(default=30, gt=0)
     google_oauth_client_id: str = ""
+    profile_smtp_host: str = ""
+    profile_smtp_port: int = Field(default=465, gt=0, lt=65536)
+    profile_smtp_sender: str = ""
+    profile_smtp_username: str = ""
+    profile_smtp_password: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     openai_model: str = ""
     butler_audio_model: str = ""

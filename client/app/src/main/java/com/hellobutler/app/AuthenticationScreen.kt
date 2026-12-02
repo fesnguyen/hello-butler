@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,6 +26,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,9 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -134,27 +135,27 @@ internal fun AuthenticationScreen(
     BackHandler(enabled = registration && !busy, onBack = ::switchMode)
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        modifier = Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        IdentityMark(height = 136)
+        IdentityMark(height = 104)
         Text(
             text = if (registration) "Create your account" else "Hello Butler",
-            fontFamily = FontFamily.Serif,
-            fontSize = 32.sp,
-            lineHeight = 38.sp,
+            style = MaterialTheme.typography.headlineLarge,
             color = Ink,
-            modifier = Modifier.padding(vertical = 12.dp),
+            modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
         )
+        Text("A personal butler for your day", modifier = Modifier.padding(bottom = 16.dp))
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFDF7)),
+            colors = CardDefaults.cardColors(containerColor = Surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         ) {
             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // Google stays busy from opening the picker through backend verification.
-                Button(
+                OutlinedButton(
                     onClick = {
                         if (BuildConfig.GOOGLE_SERVER_CLIENT_ID.isBlank()) {
                             requestError = "Google sign-in is not configured"
@@ -241,7 +242,7 @@ internal fun AuthenticationScreen(
                     else Text(if (registration) "Create account" else "Sign in")
                 }
                 TextButton(onClick = ::switchMode, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
-                    Text(if (registration) "Back to sign in" else "Create an account", color = Forest)
+                    Text(if (registration) "Back to sign in" else "Create account", color = Forest)
                 }
             }
         }

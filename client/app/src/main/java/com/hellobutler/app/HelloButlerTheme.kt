@@ -3,7 +3,11 @@ package com.hellobutler.app
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,7 +57,7 @@ private val ButlerShapes = Shapes(
 @Composable
 internal fun HelloButlerTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = MaterialTheme.colorScheme.copy(
+        colorScheme = lightColorScheme(
             primary = Forest,
             onPrimary = Color.White,
             primaryContainer = PrimaryContainer,
@@ -65,6 +69,10 @@ internal fun HelloButlerTheme(content: @Composable () -> Unit) {
             surface = Surface,
             onSurface = Ink,
             surfaceVariant = SurfaceVariant,
+            surfaceTint = Forest,
+            surfaceContainer = Surface,
+            surfaceContainerHigh = Cream,
+            surfaceContainerHighest = SurfaceVariant,
             onSurfaceVariant = Ink,
             outline = Outline,
             outlineVariant = SubtleBorder,
@@ -86,5 +94,18 @@ internal fun IdentityMark(modifier: Modifier = Modifier, height: Int = 120) {
         contentDescription = "Butler",
         contentScale = ContentScale.Fit,
         modifier = modifier.size(width = 120.dp, height = height.dp),
+    )
+}
+
+
+/** Use the same draft decision from Profile, Context and Event editors. */
+@Composable
+internal fun UnsavedChangesDialog(onKeepEditing: () -> Unit, onDiscard: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onKeepEditing,
+        title = { Text("Unsaved changes") },
+        text = { Text("You have unsaved changes. Would you like to discard them?") },
+        dismissButton = { TextButton(onClick = onKeepEditing) { Text("Keep editing") } },
+        confirmButton = { TextButton(onClick = onDiscard) { Text("Discard changes") } },
     )
 }

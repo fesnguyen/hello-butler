@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,11 +30,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Dialpad
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +48,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -70,10 +77,8 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -94,17 +99,20 @@ import kotlin.math.roundToInt
 internal fun ConversationScreen(
     repository: ButlerRepository,
     active: AppState.Active,
-    onSettings: () -> Unit,
-    onDailyEvents: () -> Unit,
-    onClose: () -> Unit = onDailyEvents,
-    initialTextMode: Boolean = false,
+    draft: String,
+    onDraftChange: (String) -> Unit,
+    header: @Composable () -> Unit,
+    content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val recorder = remember { TalkRecorder(scope) }
-    var composing by rememberSaveable(initialTextMode) { mutableStateOf(initialTextMode) }
-    var draft by rememberSaveable { mutableStateOf("") }
+    var open by rememberSaveable { mutableStateOf(false) }
+    var textFocus by remember { mutableIntStateOf(0) }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     var recording by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
     var voiceSubmission by remember { mutableStateOf<Job?>(null) }
@@ -137,8 +145,9 @@ internal fun ConversationScreen(
                 val voice = if (finishVoice) recorder.finish() ?: return@launch else null
                 if (repository.submit(active, text, voice)) {
                     if (text != null) {
-                        draft = ""
-                        composing = false
+                        onDraftChange("")
+                        focusManager.clearFocus()
+                        keyboard?.hide()
                     }
                 } else {
                     error = "Wait for the pending interaction to finish."
@@ -199,80 +208,131 @@ internal fun ConversationScreen(
             voiceSubmission?.cancel()
         }
     }
-    BackHandler(composing || recording != null) {
-        if (recording != null) cancel() else composing = false
+    /** Dismiss the overlay while retaining this session's composer and accepted requests. */
+    fun close() {
+        textFocus = 0
+        cancel()
+        keyboard?.hide()
+        open = false
     }
+    BackHandler(enabled = open && !sending, onBack = ::close)
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        // Fixed heading and account settings.
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IdentityMark(height = 44)
-                Column(Modifier.padding(start = 8.dp)) {
-                    Text("Butler", fontFamily = FontFamily.Serif, fontSize = 21.sp, color = Ink)
-                    Text("Here with your day", fontSize = 12.sp, color = Forest)
+        header()
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+            content()
+            if (open) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().fillMaxSize(0.88f),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = com.hellobutler.app.Surface,
+                    shadowElevation = 6.dp,
+                ) {
+                    Column(Modifier.fillMaxSize()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Conversation", style = MaterialTheme.typography.headlineMedium)
+                            IconButton(onClick = ::close, enabled = !sending) {
+                                Icon(Icons.Filled.Close, "Close conversation", tint = Ink)
+                            }
+                        }
+                        HorizontalDivider()
+                        Timeline(
+                            messages, requests, eventBlocks, offline, active.profile.localZone(),
+                            Modifier.weight(1f),
+                            onAction = { id, retry -> scope.launch { repository.requestAction(active, id, retry) } },
+                            onAchievement = { event, value ->
+                                scope.launch { repository.correctAchievement(active, event, value) }
+                            },
+                            loadOlder = { id -> repository.loadHistory(active, id) },
+                        )
+                        HorizontalDivider()
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            error?.let { Text(it, color = Error) }
+                            if (recording != null) Text("Listening…", color = Forest)
+                            if (recording == "tap") {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = ::cancel) { Text("Cancel") }
+                                    Button(onClick = {
+                                        recording = null
+                                        beep?.release()
+                                        beep = null
+                                        accept(null, true)
+                                    }) { Text("Stop and Send") }
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = draft,
+                                    onValueChange = { if (it.length <= 10000) onDraftChange(it) },
+                                    label = { Text("Message") },
+                                    enabled = !sending && recording == null,
+                                    maxLines = 4,
+                                    modifier = Modifier.weight(1f).focusRequester(focus),
+                                )
+                                Button(onClick = { accept(draft) },
+                                    enabled = draft.isNotBlank() && !sending && !blocked && recording == null) {
+                                    Text("Send")
+                                }
+                            }
+                            LaunchedEffect(textFocus) {
+                                if (textFocus > 0 && recording == null) {
+                                    focus.requestFocus()
+                                    keyboard?.show()
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-            IconButton(onClick = onClose, enabled = !sending) {
-                Icon(Icons.Filled.Close, "Close conversation", tint = Ink)
             }
         }
-        HorizontalDivider()
-        Timeline(
-            messages, requests, eventBlocks, offline, Modifier.weight(1f),
-            onAction = { id, retry -> scope.launch { repository.requestAction(active, id, retry) } },
-            onAchievement = { event, value ->
-                scope.launch { repository.correctAchievement(active, event, value) }
-            },
-            loadOlder = { id -> repository.loadHistory(active, id) },
-        )
-        HorizontalDivider()
-
-        // Keep the active interaction controls above the keyboard and navigation inset.
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            error?.let { Text(it, color = Error) }
-            if (composing) {
-                val focus = remember { FocusRequester() }
-                OutlinedTextField(
-                    value = draft, onValueChange = { if (it.length <= 10000) draft = it },
-                    label = { Text("Message") }, enabled = !sending, maxLines = 5,
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                )
-                LaunchedEffect(Unit) { focus.requestFocus() }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { composing = false }, enabled = !sending) { Text("Cancel") }
-                    Button(onClick = { accept(draft) }, enabled = draft.isNotBlank() && !sending && !blocked) {
-                        Text("Send")
+        // The footer owns the pointer for the entire hold, including when the overlay opens.
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            val canRecord = !blocked && !sending && recording == null
+            TalkControl(
+                enabled = canRecord,
+                listening = recording == "hold",
+                onTap = {
+                    open = true
+                    keyboard?.hide()
+                    begin("tap")
+                },
+                onHold = {
+                    open = true
+                    begin("hold")
+                },
+                onRelease = {
+                    if (recording == "hold") {
+                        recording = null
+                        beep?.release()
+                        beep = null
+                        accept(null, true)
                     }
-                }
-            } else {
-                val enabled = !blocked && !sending && recording == null
-                Row(
-                    Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    TalkControl(
-                        enabled = enabled,
-                        listening = recording == "hold",
-                        onTap = {},
-                        onHold = { begin("hold") },
-                        onRelease = { if (recording == "hold") { recording = null; beep?.release(); beep = null; accept(null, true) } },
-                        onCancel = { if (recording == "hold") cancel() },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    )
-                    Button(
-                        onClick = { composing = true },
-                        enabled = enabled,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    ) {
-                        Icon(Icons.Filled.Keyboard, null, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Text")
-                    }
-                }
+                },
+                onCancel = { if (recording == "hold") cancel() },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            )
+            OutlinedButton(
+                onClick = { open = true; textFocus++ },
+                enabled = !sending && recording == null,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                shape = MaterialTheme.shapes.medium,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                border = BorderStroke(1.dp, SubtleBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = com.hellobutler.app.Surface, contentColor = Forest,
+                ),
+            ) {
+                Icon(Icons.Filled.Dialpad, null, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Text")
             }
         }
     }
@@ -294,8 +354,9 @@ private fun TalkControl(
     val release by androidx.compose.runtime.rememberUpdatedState(onRelease)
     val cancel by androidx.compose.runtime.rememberUpdatedState(onCancel)
     Surface(
-        shape = androidx.compose.material3.MaterialTheme.shapes.large,
-        color = if (enabled || listening) Forest else Cream,
+        shape = MaterialTheme.shapes.medium,
+        color = if (listening) PrimaryContainer else com.hellobutler.app.Surface,
+        border = BorderStroke(1.dp, SubtleBorder),
         modifier = modifier
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -324,6 +385,7 @@ private fun TalkControl(
             .semantics {
                 role = Role.Button
                 if (!enabled && !listening) disabled()
+                if (listening) stateDescription = "Listening"
                 onClick(label = "Start recording") {
                     if (!enabled) false else { onTap(); true }
                 }
@@ -334,9 +396,9 @@ private fun TalkControl(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Filled.Mic, null, tint = if (enabled || listening) Color.White else Forest, modifier = Modifier.size(22.dp))
+            Icon(Icons.Filled.Mic, null, tint = Forest, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(8.dp))
-            Text(if (listening) "Listening…" else "Talk", color = if (enabled || listening) Color.White else Forest)
+            Text("Talk", color = Forest, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -356,6 +418,7 @@ private fun Timeline(
     requests: List<LocalInteraction>,
     events: List<LocalDailyEvent>,
     offline: Boolean,
+    zone: ZoneId,
     modifier: Modifier,
     onAction: (String, Boolean) -> Unit,
     onAchievement: (LocalDailyEvent, String) -> Unit,
@@ -371,7 +434,7 @@ private fun Timeline(
     } + events.map {
         TimelineEntry(
             "event-${it.localId}",
-            eventTimelineTime(it),
+            eventTimelineTime(it, zone),
             event = it,
             tieBreaker = it.serverId ?: it.localId,
         )
@@ -469,7 +532,7 @@ private fun Timeline(
                         horizontalAlignment = alignment,
                     ) {
                         Surface(
-                            color = if (entry.author == "user") Forest.copy(alpha = 0.12f) else Color.White,
+                            color = if (entry.author == "user") PrimaryContainer else SurfaceVariant,
                             shape = androidx.compose.material3.MaterialTheme.shapes.medium,
                             modifier = Modifier.widthIn(max = 480.dp)
                                 .onGloballyPositioned {
@@ -481,7 +544,7 @@ private fun Timeline(
                                     selectedY = bubbleY
                                 }
                                 .semantics {
-                                    contentDescription = "$sender, ${timestamp(entry.timestamp)}"
+                                    contentDescription = "$sender, ${timestamp(entry.timestamp, zone)}"
                                     if (status != null) stateDescription = status
                                 },
                         ) {
@@ -539,21 +602,21 @@ private fun Timeline(
                     .offset { IntOffset(0, offset.coerceAtLeast(0)) }
                     .padding(horizontal = 14.dp).onSizeChanged { timeHeight = it.height },
             ) {
-                Text(timestamp(selectedEntry.timestamp), Modifier.padding(4.dp), color = Color.White)
+                Text(timestamp(selectedEntry.timestamp, zone), Modifier.padding(4.dp), color = Color.White)
             }
         }
     }
 }
 
-/** Use the device locale and zone for visual and accessible message time. */
-private fun timestamp(value: Long): String =
+/** Display visual and accessible message times in the accepted profile timezone. */
+private fun timestamp(value: Long, zone: ZoneId): String =
     DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-        .format(Instant.ofEpochMilli(value).atZone(ZoneId.systemDefault()))
+        .format(Instant.ofEpochMilli(value).atZone(zone))
 
 /** Place event projections by their scheduled local date and time, with Anytime last that day. */
-private fun eventTimelineTime(event: LocalDailyEvent): Long {
+private fun eventTimelineTime(event: LocalDailyEvent, zone: ZoneId): Long {
     val day = runCatching { LocalDate.parse(event.localDate) }.getOrElse { return event.updatedAt }
     val time = event.startTime?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
         ?: LocalTime.MAX
-    return day.atTime(time).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    return day.atTime(time).atZone(zone).toInstant().toEpochMilli()
 }

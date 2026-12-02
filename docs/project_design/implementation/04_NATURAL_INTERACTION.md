@@ -13,7 +13,7 @@ Use the [shared UI conventions](UI_DESIGN.md). The approved overlay treatment is
 | Overlay header | Butler identity, compact subtitle and Close action | Header stays stable while conversation scrolls |
 | Timeline upper/middle | Left Butler bubbles and event blocks, right user bubbles. Compact wrapping text; no repeated avatars, sender labels or always-visible time | A timestamp appears immediately above the selected item as an overlay in the viewport. The row keeps its original size and neighbors keep their positions |
 | Timeline tail | Latest entries, with pending/failed state beside its own message | New entries follow when already near the bottom. Preserve the reading position while viewing older messages, and offer a way to jump to the latest |
-| Footer | **Talk** and **Text** above the navigation inset | The two equal idle buttons have leading icons and identical outlined styling; Talk shows temporary recording feedback. Text opens an inline keyboard-aware composer with draft, Send and Cancel. Keep the timeline visible |
+| Footer | **Talk** and **Text** above the navigation inset | The two equal idle buttons have leading icons and identical outlined styling; Talk shows temporary recording feedback. Text opens an inline keyboard-aware composer with a retained draft and Send. Keep the timeline visible |
 
 Tapping non-control content selects the item, tapping again clears it, and another block replaces the selection. A control inside a block performs its own action. If text view is at the top edge, render the timestamp in the overlay layer over the nearest available inset without moving the list. Layer the selected timestamp without shifting rows; clamp it to the visible timeline edge if necessary. Preserve text hierarchy at large font sizes; wrap action labels or flow to another line. Expose sender, time, pending state and event actions in accessibility semantics even when visually compact. Pulling up the keyboard keeps the focused composer and Send visible. Empty history shows one brief invitation to Talk or Text.
 
@@ -22,7 +22,7 @@ Tapping non-control content selects the item, tapping again clears it, and anoth
 ~~~text
 Empty                                 Normal
 +--------------------------------+    +--------------------------------+
-| Hello Butler         [Day][⚙]  |    | Hello Butler         [Day][⚙]  |
+| Hello Butler         [+][Profile]  |    | Hello Butler         [+][Profile]  |
 +--------------------------------+    +--------------------------------+
 |                                |    |        What do I have today?   |
 |                                |    |                                |
@@ -39,7 +39,7 @@ Empty                                 Normal
 ~~~text
 Active recording                      Text composer
 +--------------------------------+    +---------------------------------+
-| Hello Butler         [Day][⚙]  |    | Hello Butler         [Day][⚙]   |
+| Hello Butler         [+][Profile]  |    | Hello Butler         [+][Profile]   |
 +--------------------------------+    +---------------------------------+
 | Scrolling conversation         |    | Shortened scrolling timeline    |
 |                                |    +---------------------------------+
@@ -80,7 +80,7 @@ The selected example uses the same row boundaries. Render the timestamp in the o
 
 | Initial state and action | Feedback and processing | Outcome and recovery |
 |---|---|---|
-| Tap Text, type, then Send | Keep draft until it is durably accepted locally. Blank input disables Send. Render the typed text and pending state immediately | Place the actual reply in the same timeline. Back or Cancel closes the composer without submitting. If the draft has text, allow returning to it in the same session |
+| Tap Text, type, then Send | Keep draft until it is durably accepted locally. Blank input disables Send. Render the typed text and pending state immediately | Place the actual reply in the same timeline. Closing Conversation leaves the draft available in the same session. If the draft has text, allow returning to it in the same session |
 | Hold Talk, speak, release | On actual recording start show mic feedback and play listening cue. Validate capture before creating or superseding a request | Send eligible audio and render faithful transcript when received. A quick release or silent clip returns idle without an error bubble. Cancel, sliding outside the active gesture, leaving the recording context or permission failure discards the clip and sends nothing |
 | Tap widget Talk | Start the same foreground capture after permission, with visible **Stop and Send** and **Cancel** controls | Stop and Send submits only eligible speech. Cancel discards the recording; denial leaves Text available and explains how to enable the mic |
 | Submit valid input while previous online work is pending | Mark older unfinished request superseded, queue cancellation, show latest as pending | Discard obsolete progress and stop uncommitted work. If older work already committed, reflect accepted changes and its actual persisted outcome rather than undoing it |

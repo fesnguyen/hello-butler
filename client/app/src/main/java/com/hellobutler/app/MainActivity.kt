@@ -21,6 +21,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,118 +61,66 @@ class MainActivity : ComponentActivity() {
                             is AppState.Active -> key(current.generation) {
                                 var page by rememberSaveable { mutableStateOf("main") }
                                 var contextTarget by rememberSaveable { mutableStateOf<String?>(null) }
-                                var contextBackPage by rememberSaveable { mutableStateOf("main") }
-                                var contextDraft by remember { mutableStateOf<ContextValue?>(null) }
+                                var contextDraftJson by rememberSaveable { mutableStateOf<String?>(null) }
+                                val mainState = rememberSaveableStateHolder()
+
+                                // Upcoming edits share the same editor and retain occurrence scope.
+                                fun openOccurrence(occurrence: UpcomingOccurrence, series: Boolean, skip: Boolean) {
+                                    val record = occurrence.record
+                                    val value = record.value ?: return
+                                    contextTarget = when {
+                                        series -> value.exceptionTo ?: record.id
+                                        value.exceptionTo != null -> record.id
+                                        else -> null
+                                    }
+                                    val draft = when {
+                                        series -> null
+                                        value.exceptionTo != null -> if (skip) value.copy(suppressed = true) else null
+                                        else -> value.copy(
+                                            startDate = occurrence.occurrenceDate,
+                                            endDate = occurrence.occurrenceDate,
+                                            weekdays = null,
+                                            exceptionTo = record.id,
+                                            suppressed = skip,
+                                        )
+                                    }
+                                    contextDraftJson = draft?.let {
+                                        backendJson.encodeToString(ContextValue.serializer(), it)
+                                    }
+                                    page = "context"
+                                }
                                 when (page) {
-                                    "context", "preferences" -> PersonalContextScreen(
-                                        butlerApp.butler, current, page == "preferences",
+                                    "context" -> PersonalContextScreen(
+                                        butlerApp.butler, current,
                                         onBack = {
-                                            page = contextBackPage
+                                            page = "main"
                                             contextTarget = null
-                                            contextDraft = null
+                                            contextDraftJson = null
                                         },
                                         initialEditId = contextTarget,
-                                        initialValue = contextDraft,
-                                    )
-                                    "events", "main" -> DailyEventsScreen(
-                                        butlerApp.butler,
-                                        current,
-                                        onBack = { page = "main" },
-                                        onProfile = { page = "profile" },
-                                        onPersonalContext = { page = "context" },
-                                        onLogout = session::logout,
-                                        onOpenConversation = { mode ->
-                                            // The main screen owns the overlay; this entry is kept for compatibility.
-                                        },
-                                        onOpenContext = { occurrence, series ->
-                                            val record = occurrence.record
-                                            val value = record.value
-                                            when {
-                                                series -> {
-                                                    contextTarget = value?.exceptionTo ?: record.id
-                                                    contextDraft = null
-                                                }
-                                                value?.exceptionTo != null -> {
-                                                    contextTarget = record.id
-                                                    contextDraft = null
-                                                }
-                                                else -> {
-                                                    contextTarget = null
-                                                    contextDraft = value?.copy(
-                                                        startDate = occurrence.occurrenceDate,
-                                                        endDate = occurrence.occurrenceDate,
-                                                        weekdays = null,
-                                                        exceptionTo = record.id,
-                                                    )
-                                                }
-                                            }
-                                            contextBackPage = "events"
-                                            page = "context"
-                                        },
-                                        onSkipOccurrence = { occurrence ->
-                                            val record = occurrence.record
-                                            val value = record.value
-                                            if (value != null) {
-                                                if (value.exceptionTo != null) {
-                                                    contextTarget = record.id
-                                                    contextDraft = null
-                                                } else {
-                                                    contextTarget = null
-                                                    contextDraft = value.copy(
-                                                        startDate = occurrence.occurrenceDate,
-                                                        endDate = occurrence.occurrenceDate,
-                                                        weekdays = null,
-                                                        exceptionTo = record.id,
-                                                        suppressed = true,
-                                                    )
-                                                }
-                                                contextBackPage = "events"
-                                                page = "context"
+                                        initialValue = remember(contextDraftJson) {
+                                            contextDraftJson?.let {
+                                                backendJson.decodeFromString(ContextValue.serializer(), it)
                                             }
                                         },
                                     )
-                                    "profile", "settings" -> SettingsScreen(
-                                        session, current.profile,
-                                        onContext = { preferences -> page = if (preferences) "preferences" else "context" },
+                                    "profile" -> ProfileScreen(
+                                        session, current.profile, googleSignIn,
                                         onBack = { page = "main" },
                                     )
-                                    else -> DailyEventsScreen(
-                                        butlerApp.butler,
-                                        current,
-                                        onBack = { page = "main" },
-                                        onProfile = { page = "profile" },
-                                        onPersonalContext = { page = "context" },
-                                        onLogout = session::logout,
-                                        onOpenConversation = {},
-                                        onOpenContext = { occurrence, series ->
-                                            val record = occurrence.record
-                                            val value = record.value
-                                            if (series) {
-                                                contextTarget = value?.exceptionTo ?: record.id
-                                                contextDraft = null
-                                            } else {
-                                                contextTarget = record.id
-                                                contextDraft = null
-                                            }
-                                            contextBackPage = "main"
-                                            page = "context"
-                                        },
-                                        onSkipOccurrence = { occurrence ->
-                                            val record = occurrence.record
-                                            val value = record.value
-                                            if (value != null) {
-                                                contextTarget = null
-                                                contextDraft = value.copy(
-                                                    startDate = occurrence.occurrenceDate,
-                                                    endDate = occurrence.occurrenceDate,
-                                                    exceptionTo = record.id,
-                                                    suppressed = true,
-                                                )
-                                                contextBackPage = "main"
-                                                page = "context"
-                                            }
-                                        },
-                                    )
+                                    else -> mainState.SaveableStateProvider("main") {
+                                        DailyEventsScreen(
+                                            butlerApp.butler,
+                                            current,
+                                            onProfile = { page = "profile" },
+                                            onPersonalContext = { page = "context" },
+                                            onLogout = session::logout,
+                                            onOpenContext = { occurrence, series ->
+                                                openOccurrence(occurrence, series, skip = false)
+                                            },
+                                            onSkipOccurrence = { openOccurrence(it, series = false, skip = true) },
+                                        )
+                                    }
                                 }
                             }
                         }

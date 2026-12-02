@@ -10,29 +10,28 @@ Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed 
 
 | Surface | Header | Body | Footer and states |
 |---|---|---|---|
-| Personal Context | Back, title, Add | Vertically scroll one unified list. Row shows natural-language content first and optional temporal details below. Butler origin is not shown as a separate category or navigation mode | Empty list offers Add. Pending local edits have a small “Pending sync” label. Load cached rows first; show Retry if refresh failed |
-| Context editor | Back, **Add** or **Edit** with category | Category, multiline content, and applicability controls only when relevant, including local dates, optional time, recurrence or scope. A one-date exception can be skipped or restored | Cancel and Save; existing records offer Delete and confirmation. Keep active field and errors above the keyboard |
+| Personal Context | Back and title | Vertically scroll one unified list. Row shows natural-language content first and optional temporal details below. Butler origin is not shown as a separate category or navigation mode | Add Context remains available below the list. Pending local edits have a small “Pending sync” label. Load cached rows first; show Retry if refresh failed |
+| Context editor | Back, **Add Context** or **Edit Context** | Multiline content, and applicability controls only for existing structured context or occurrence edits, including local dates, optional time, recurrence or scope. A one-date exception can be skipped or restored | Cancel and Save; existing records offer Delete and confirmation. Keep active field and errors above the keyboard |
 
 Dates appear in the user's locale. An indefinite preference does not show empty date fields. Show active choices with semantics and text, and allow wrapping at large font sizes. A stale conflict shows the pending proposal and current accepted value, with an explicit way to review rather than an unexplained reversion.
 
 ### List, editor and conflict wireframes
 
 ~~~text
-+--------------------------------+    +--------------------------------+
-| [Back] Personal Context  [Add] |    | [Back] Edit routine            |
-+--------------------------------+    +--------------------------------+
-| Personal Context                |    | Category    Routine        [v] |
-|                                |    | Description                    |
-| Preferences                    |    | [ I work from 09:00 to 18:00 ] |
-| Buy charger    Pending sync >  |    | Starts on   [1 December]       |
-|                                |    | Repeats     [Mon–Fri]          |
-| Preferences                    |    | Ends        [No end]           |
-| I prefer waking at 06:00    >  |    |                                |
-|                                |    | [Delete]                       |
-| Routines and commitments       |    +--------------------------------+
-| Work · Mon–Fri              >  |    | [Cancel]              [Save]   |
-| Day off · 4 December        >  |    +--------------------------------+
-+--------------------------------+
+[Back] Personal Context
+Your information and preferences that help Butler support you better.
+
+I love hiking.                                   [Configure]
+I usually work from home on Fridays.             [Configure]
+
+[Add Context]
+
+[Back] Edit Context
+Context
+[ I love hiking.                    ]
+
+[Cancel]                             [Save]
+[Delete]
 ~~~
 
 ~~~text
@@ -43,25 +42,13 @@ Dates appear in the user's locale. An indefinite preference does not show empty 
 +--------------------------------+
 ~~~
 
-The main profile dropdown opens the unified Personal Context list. Back or Cancel from a changed editor asks Keep editing or Discard. Add starts the same editor with a documented default category for ordinary information. Temporary context shows a date range instead of recurrence by default. Routines can show repeat controls. The list, fields and review body scroll below a fixed header, and editor actions remain reachable above the IME.
-
-~~~text
-Add temporary context                 Unified Personal Context
-+--------------------------------+    +--------------------------------+
-| [Back] Add context             |    | [Back] Personal Context  [Add] |
-| Category [Temporary       v]   |    |                                |
-| [ Taking a few days off    ]   |    |                                |
-| Starts [4 Dec]  Ends [6 Dec]   |    | I prefer waking at 06:00    >  |
-+--------------------------------+    | I enjoy walking in the park >  |
-| [Cancel]         [Save]        |    +--------------------------------+
-+--------------------------------+
-~~~
+The main profile dropdown opens the unified Personal Context list. Back or Cancel from a changed editor asks Keep editing or Discard. Add starts the same editor with the internal `personal_information` category for ordinary information. Ordinary entries use a single multiline field. Existing records retain their category, dates and recurrence unless their applicable temporal fields are explicitly edited. Temporary context shows a date range instead of recurrence by default. Routines can show repeat controls. The list, fields and review body scroll below a fixed header, and editor actions remain reachable above the IME.
 
 ## Detailed user interaction
 
 | Action | Processing and immediate feedback | Success, failure and shared effect |
 |---|---|---|
-| Add or edit a record | Open appropriate category/form, preserve draft on validation failure. Trim and validate content and bounds | Use one direct data mutation. On local save, show the new value and pending if offline. Later acceptance clears pending and reevaluates only affected future occurrences |
+| Add or edit a record | Open the context editor, preserve draft on validation failure. Trim and validate content and bounds | Use one direct data mutation. On local save, show the new value and pending if offline. Later acceptance clears pending and reevaluates only affected future occurrences |
 | Delete existing record | Show confirmation with label and affected scope. Update list on durable local acceptance | Accepted removal stays removed after stale sync. Historical Daily Events remain. Confirmation cancellation makes no change |
 | Tell Butler “Tomorrow wake me at seven” | Use normal conversation, infer date in the user's zone, propose temporary exception | Tomorrow changes, regular preference survives. If essential scope is unclear, ask only for that detail |
 | Correct a fact or commitment | Resolve the intended stable record and scope. Show actual result in conversation or context editor | Correct the existing fact or occurrence where intended. Surface conflicts on changed revisions and preserve unrelated records |
@@ -87,9 +74,9 @@ A five-day temporary circumstance still applies through day five even when it le
 - **Given** usual wake time 06:00, **When** tomorrow is corrected to 07:00, **Then** tomorrow uses 07:00 and the following day still uses 06:00.
 - **Given** a preference edited offline, **When** Save succeeds locally, **Then** Personal Context shows the same record as pending and reconnection syncs it once.
 - **Given** a gym series with a daily override on Wednesday, **When** the series is shifted, **Then** in-scope occurrences update and Wednesday's explicit override survives.
-- **Given** a recurring gym commitment, **When** today's occurrence is skipped, **Then** Upcoming omits it today and the baseline gym remains applicable on later dates.
+- **Given** a recurring gym commitment, **When** tomorrow's occurrence is skipped, **Then** Upcoming omits it tomorrow and the baseline gym remains applicable on later dates.
 - **Given** a completed event from an expired commitment, **When** context cleanup runs, **Then** the historical daily event stays visible.
 
 ## Implementation boundaries and verification
 
-Direct edits require no AI. Backend owns accepted revisions and eligibility. Client owns durable pending changes and conflict display. Test temporal boundaries, explicit corrections, duplicates, and stale mutation conflict. Verify resizing, keyboard behavior, empty groups, offline edit/restart and the unified Personal Context view on Android. Uncertain expiration and memory confidence remain [open](README.md#open-product-decisions).
+Direct edits require no AI. Backend owns accepted revisions and eligibility. Client owns durable pending changes and conflict display. Test temporal boundaries, explicit corrections, duplicates, and stale mutation conflict. Verify resizing, keyboard behavior, empty list, offline edit/restart and the unified Personal Context view on Android. Uncertain expiration and memory confidence remain [open](README.md#open-product-decisions).
