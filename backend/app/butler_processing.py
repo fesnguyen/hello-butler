@@ -291,6 +291,7 @@ async def prepare(
             history,
             clarification,
             events=tuple(events),
+            about_me=account.about_me,
         )
         prepared = build_interaction_context(
             context,

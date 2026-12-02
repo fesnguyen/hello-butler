@@ -135,7 +135,7 @@ class SessionManagerTest {
         started.await()
         manager.logout()
         manager.login("b", "password")
-        receipt.complete(ContextReceipt("accepted", ContextRecord("saved", 1, false)))
+        receipt.complete(ContextReceipt("accepted", record = ContextRecord("saved", 1, false)))
 
         assertTrue(pending.await().exceptionOrNull() is CancellationException)
         assertEquals("b", (manager.state.value as AppState.Active).profile.id)
@@ -170,11 +170,37 @@ class SessionManagerTest {
     }
 
     @Test
+    fun uncheckedSignInCanRotateButCannotRestoreAfterProcessDeath() = runTest {
+        val api = TestApi()
+        val storage = MemoryPreferences()
+        val sessions = sessionScope()
+        val manager = SessionManager(storage, sessions, api)
+        api.rotate = { request ->
+            assertEquals("refresh-a-original", request.refreshToken)
+            session("a", "rotated")
+        }
+        api.read = { authorization ->
+            if (authorization.endsWith("original")) throw httpError(401)
+            profile("a")
+        }
+
+        manager.login("a", "password", remember = false)
+        assertEquals(profile("a"), manager.profile())
+        assertNull(storage.getString("refresh_token", null))
+        assertNull(storage.getString("profile", null))
+
+        val newProcess = SessionManager(storage, sessions, api)
+        runCurrent()
+        assertEquals(AppState.SignedOut, newProcess.state.value)
+        assertEquals(setOf("a"), newProcess.retiredAccounts())
+    }
+
+    @Test
     fun offlineCacheSurvivesTemporaryFailureAndRecoversOrRevokes() = runTest {
         val api = TestApi()
         val storage = MemoryPreferences()
         val sessions = sessionScope()
-        SessionManager(storage, sessions, api).login("a", "password")
+        SessionManager(storage, sessions, api).login("a", "password", remember = true)
 
         api.rotate = { throw IOException("offline") }
         val restored = SessionManager(storage, sessions, api)
@@ -253,6 +279,9 @@ class SessionManagerTest {
         override suspend fun refresh(request: RefreshRequest) = rotate(request)
         override suspend fun logout(request: RefreshRequest) = revoke(request)
         override suspend fun getProfile(authorization: String) = read(authorization)
+        override suspend fun requestEmailChange(authorization: String, request: EmailChangeRequest) =
+            error("Unexpected email verification")
+
         override suspend fun updateProfile(authorization: String, request: ProfileUpdate) =
             save(authorization, request)
     }

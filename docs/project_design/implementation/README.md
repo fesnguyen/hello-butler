@@ -8,8 +8,8 @@ Rebuild Hello Butler from an empty backend and Android implementation in `backen
 |---|---|---|
 | Foundation | [00 Project Foundation](00_PROJECT_FOUNDATION.md) · clean setup, migrations, real connectivity | Verify backend, isolated database and Android build and install |
 | Understands the user | [01 Authentication](01_AUTHENTICATION.md) · identity, credentials and account isolation | Foundation |
-| Understands the user | [02 User Settings](02_USER_SETTINGS.md) · profile, balance and preferences entry | Authentication. Expose sound controls with functional event playback |
-| Understands the user | [03 Personal Context](03_PERSONAL_CONTEXT.md) · preferences, facts and time-bound context | Authentication and Settings entry. Deliver persistence, retrieval and direct changes |
+| Understands the user | [02 User Settings](02_USER_SETTINGS.md) · profile and dropdown entry | Authentication. Expose profile only for supported fields |
+| Understands the user | [03 Personal Context](03_PERSONAL_CONTEXT.md) · unified facts, preferences and time-bound context | Authentication and Profile dropdown entry. Deliver persistence, retrieval and direct changes |
 | Understands the user | [04 Natural Interaction](04_NATURAL_INTERACTION.md) · Talk and Text, text replies and timeline | Authentication, Context and shared LangGraph processing |
 | Works for the user | [05 Daily Event Management](05_DAILY_EVENT_MANAGEMENT.md) · authoritative event, achievement and editor | Account and context. Project live events into the conversation |
 | Works for the user | [06 Butler Task Fulfillment](06_BUTLER_TASK_FULFILLMENT.md) · scoped natural operations and actual outcomes | Context, Interaction and Event Management |
@@ -24,7 +24,7 @@ Each stage must deliver verified behavior through its real entry points before i
 ## Shared responsibilities
 
 - Conversation projects messages, eligible events and associated content. Daily Events owns event editing and achievement. Event Execution owns actual delivery and notification phases.
-- Personal Context owns preferences and temporal information. Upcoming derives from that data. Settings links into the same records.
+- Personal Context owns all facts, preferences and temporal information. Butler-learned and manually entered records share the same model. Upcoming derives from that data. The Profile dropdown links to Personal Context.
 - Butler Processing uses LangGraph to interpret purpose and propose actions. Data Management deterministically validates all accepted mutations. Planning and briefing lifecycles keep independent triggers and recovery.
 
 ## Open product decisions

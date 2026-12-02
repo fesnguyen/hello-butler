@@ -306,13 +306,18 @@ internal fun DailyEventEditor(
         }
     }
 
-    confirmation?.let { action ->
+    if (confirmation == "discard") {
+        UnsavedChangesDialog(
+            onKeepEditing = { confirmation = null },
+            onDiscard = { confirmation = null; onClose() },
+        )
+    }
+    confirmation?.takeUnless { it == "discard" }?.let { action ->
         AlertDialog(
             onDismissRequest = { confirmation = null },
             title = {
                 Text(
                     when (action) {
-                        "discard" -> "Discard changes?"
                         "delete" -> "Delete event?"
                         else -> "Cancel event?"
                     },
@@ -321,7 +326,6 @@ internal fun DailyEventEditor(
             text = {
                 Text(
                     when (action) {
-                        "discard" -> "Your modified draft will be discarded."
                         "delete" -> "This removes the event and keeps a deletion marker for synchronization."
                         else -> "The event will remain in Daily Events as cancelled."
                     },
@@ -334,7 +338,6 @@ internal fun DailyEventEditor(
                 TextButton(onClick = {
                     confirmation = null
                     when (action) {
-                        "discard" -> onClose()
                         "cancel", "delete" -> event?.let {
                             scope.launch {
                                 try {
@@ -348,7 +351,7 @@ internal fun DailyEventEditor(
                             }
                         }
                     }
-                }) { Text(if (action == "discard") "Discard" else action.replaceFirstChar { it.uppercase() }) }
+                }) { Text(action.replaceFirstChar { it.uppercase() }) }
             },
         )
     }

@@ -79,7 +79,7 @@ Time-bound context that remains applicable beyond today is presented as Upcoming
 
 Both the user and Butler can manage personal context.
 
-Users can view, add, edit and remove context through Settings or natural interactions with Butler.
+Users can view, add, edit and remove context through Profile's Personal Context destination or natural interactions with Butler.
 
 Butler can independently maintain context according to its meaning, relevance and eligibility within the user's delegated authority.
 
@@ -107,4 +107,4 @@ Evaluate changes against already-generated Daily Events. Apply necessary adjustm
 
 ## Interaction and settings integration
 
-Natural interaction learns context progressively, asks only essential missing information and uses known answers. Direct management through User Settings edits the same Personal Context records without AI. See [Personal Context](../implementation/03_PERSONAL_CONTEXT.md) for management and [User Settings](../implementation/02_USER_SETTINGS.md) for account/profile and delivery preferences. Preferences use the shared context model.
+Natural interaction learns context progressively, asks only essential missing information and uses known answers. Direct management through Profile's Personal Context destination edits the same records without AI. See [Personal Context](../implementation/03_PERSONAL_CONTEXT.md) and [User Settings](../implementation/02_USER_SETTINGS.md). Preferences use the shared Personal Context model.

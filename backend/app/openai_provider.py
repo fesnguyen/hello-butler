@@ -21,8 +21,8 @@ from openai import (
     NotFoundError,
     PermissionDeniedError,
     RateLimitError,
+    omit,
 )
-from openai import omit
 from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 

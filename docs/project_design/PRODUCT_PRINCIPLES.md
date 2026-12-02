@@ -121,3 +121,9 @@ Detailed implementation specs define observable behavior and reference the [shar
 ## 9. Conversation and achievement
 
 Keep one compact conversation and use Daily Events for direct event management. Acknowledge achievements without shaming the user for unfinished activities. See [Natural Interaction](implementation/04_NATURAL_INTERACTION.md), [Daily Event Management](implementation/05_DAILY_EVENT_MANAGEMENT.md), and [Event Execution](implementation/08_EVENT_EXECUTION.md) for detailed presentation and feedback rules.
+
+## 10. Daily experience and interaction
+
+The user's day is the primary authenticated experience. Daily Events and Anytime Events are the main screen, followed by Upcoming Events. Conversation is a dismissible overlay used to interact with Butler; it is not a navigation root.
+
+The application exposes exactly two interaction buttons: Talk and Text. Application Talk uses press-and-hold recording; widget Talk uses tap-to-start recording and is a separate launcher entry gesture. Profile navigation is an anchored dropdown with exactly Profile, Personal Context and Log out.

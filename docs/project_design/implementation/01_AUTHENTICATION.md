@@ -2,16 +2,16 @@
 
 ## Objective and scope
 
-Register or sign in with email/password or Google, restore an existing session, and sign out safely. This is the entry gate for all account-scoped features. [User Settings](02_USER_SETTINGS.md) owns profile and the sign-out entry point. Password recovery and provider linking require separate product decisions. This specification assumes a fresh account database.
+Register or sign in with email/password or Google, restore an existing session, and sign out safely. This is the entry gate for all account-scoped features. [User Settings](02_USER_SETTINGS.md) owns profile and the sign-out entry point. Password recovery and provider linking require separate product decisions. [Profile email changes](02_USER_SETTINGS.md#email-verification) retain stable account and provider identity. This specification assumes a fresh account database.
 
 ## Detailed UI design
 
-Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment.
+Use the [shared UI conventions](UI_DESIGN.md). The approved authentication treatment is defined in UI_DESIGN.md: simple Cream background, original Butler artwork, and Google sign-in above email authentication.
 
 | Region | Sign in | Create account | Restoring / offline |
 |---|---|---|---|
 | Top, centered | Butler mark, “Welcome back” | Butler mark, “Create your account” | Mark and “Restoring session…” while local account is being identified |
-| Main card | Continue with Google, “or use email”, Email, Password with eye icon | Same fields, with password requirement under the field | With a recognized cached account, open its timeline after the local restore check and indicate offline status there |
+| Main card | Continue with Google, “or use email”, Email, Password with eye icon | Same fields, with password requirement under the field | With a recognized cached account, open its event list after the local restore check and indicate offline status there |
 | Below fields | Inline validation or recoverable request error, then full-width **Sign in** | Same placement, **Create account** | With no cached account, stay on auth screen and show “Connect to sign in” |
 | Footer | **Create an account** | **Back to sign in** | Retry when useful |
 
@@ -52,10 +52,10 @@ Google account picker                 Sign-in failure
 | Initial state and action | Immediate feedback and processing | Result, failure and cross-feature effect |
 |---|---|---|
 | Signed out, tap the footer | Switch mode in the same form, keep email, clear password and previous errors | No request. Back from registration returns to sign in |
-| Enter email/password, tap primary action | Validate email and required credentials, show inline error or busy state | Valid registration or login opens the account's conversation after local session installation. Duplicate email on registration offers sign-in. Invalid credentials preserve the form and allow retry |
+| Enter email/password, tap primary action | Validate email and required credentials, show inline error or busy state | Valid registration or login opens the account's event list after local session installation. Duplicate email on registration offers sign-in. Invalid credentials preserve the form and allow retry |
 | Tap Continue with Google | Open system account picker and submit selected proof once for server verification | Dismissal returns to idle. Unavailable or rejected provider shows actionable error and leaves the email form available |
 | Launch with a cached session | Restore account ownership before displaying cached content, then refresh when possible | Network failure keeps access to that account's available offline data. Definitive rejection returns to sign in and hides all private surfaces |
-| Tap Sign out in Settings and confirm | Gate private surfaces immediately and invalidate local access while handling revocation | Return to sign in even if offline. Widget, playback, notifications and pending account jobs stop exposing the previous account. Cancelling confirmation leaves the session active |
+| Tap Log out in the Profile dropdown | Gate private surfaces immediately and invalidate local access while handling revocation | Return to sign in even if offline. Widget, playback, notifications and pending account jobs stop exposing the previous account |
 
 ## Business rules
 
