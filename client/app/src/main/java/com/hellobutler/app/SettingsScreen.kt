@@ -137,7 +137,7 @@ internal fun SettingsScreen(
             IconButton(onClick = ::back) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
-            Text("Settings", fontFamily = FontFamily.Serif, fontSize = 26.sp, color = Ink)
+            Text("Profile", fontFamily = FontFamily.Serif, fontSize = 26.sp, color = Ink)
         }
 
         Column(

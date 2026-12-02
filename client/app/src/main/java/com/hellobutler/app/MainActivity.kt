@@ -21,7 +21,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,11 +58,10 @@ class MainActivity : ComponentActivity() {
                                 authenticating = current == AppState.Authenticating,
                             )
                             is AppState.Active -> key(current.generation) {
-                                var page by rememberSaveable { mutableStateOf("conversation") }
+                                var page by rememberSaveable { mutableStateOf("main") }
                                 var contextTarget by rememberSaveable { mutableStateOf<String?>(null) }
-                                var contextBackPage by rememberSaveable { mutableStateOf("settings") }
+                                var contextBackPage by rememberSaveable { mutableStateOf("main") }
                                 var contextDraft by remember { mutableStateOf<ContextValue?>(null) }
-                                val savedPages = rememberSaveableStateHolder()
                                 when (page) {
                                     "context", "preferences" -> PersonalContextScreen(
                                         butlerApp.butler, current, page == "preferences",
@@ -75,10 +73,16 @@ class MainActivity : ComponentActivity() {
                                         initialEditId = contextTarget,
                                         initialValue = contextDraft,
                                     )
-                                    "events" -> DailyEventsScreen(
+                                    "events", "main" -> DailyEventsScreen(
                                         butlerApp.butler,
                                         current,
-                                        onBack = { page = "conversation" },
+                                        onBack = { page = "main" },
+                                        onProfile = { page = "profile" },
+                                        onPersonalContext = { page = "context" },
+                                        onLogout = session::logout,
+                                        onOpenConversation = { mode ->
+                                            // The main screen owns the overlay; this entry is kept for compatibility.
+                                        },
                                         onOpenContext = { occurrence, series ->
                                             val record = occurrence.record
                                             val value = record.value
@@ -126,19 +130,48 @@ class MainActivity : ComponentActivity() {
                                             }
                                         },
                                     )
-                                    "settings" -> SettingsScreen(
+                                    "profile", "settings" -> SettingsScreen(
                                         session, current.profile,
                                         onContext = { preferences -> page = if (preferences) "preferences" else "context" },
-                                        onBack = { page = "conversation" },
+                                        onBack = { page = "main" },
                                     )
-                                    else -> savedPages.SaveableStateProvider("conversation") {
-                                        ConversationScreen(
-                                            butlerApp.butler,
-                                            current,
-                                            onSettings = { page = "settings" },
-                                            onDailyEvents = { page = "events" },
-                                        )
-                                    }
+                                    else -> DailyEventsScreen(
+                                        butlerApp.butler,
+                                        current,
+                                        onBack = { page = "main" },
+                                        onProfile = { page = "profile" },
+                                        onPersonalContext = { page = "context" },
+                                        onLogout = session::logout,
+                                        onOpenConversation = {},
+                                        onOpenContext = { occurrence, series ->
+                                            val record = occurrence.record
+                                            val value = record.value
+                                            if (series) {
+                                                contextTarget = value?.exceptionTo ?: record.id
+                                                contextDraft = null
+                                            } else {
+                                                contextTarget = record.id
+                                                contextDraft = null
+                                            }
+                                            contextBackPage = "main"
+                                            page = "context"
+                                        },
+                                        onSkipOccurrence = { occurrence ->
+                                            val record = occurrence.record
+                                            val value = record.value
+                                            if (value != null) {
+                                                contextTarget = null
+                                                contextDraft = value.copy(
+                                                    startDate = occurrence.occurrenceDate,
+                                                    endDate = occurrence.occurrenceDate,
+                                                    exceptionTo = record.id,
+                                                    suppressed = true,
+                                                )
+                                                contextBackPage = "main"
+                                                page = "context"
+                                            }
+                                        },
+                                    )
                                 }
                             }
                         }

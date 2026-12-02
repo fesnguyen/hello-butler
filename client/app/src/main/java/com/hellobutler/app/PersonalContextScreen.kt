@@ -60,7 +60,7 @@ internal fun PersonalContextScreen(
     val refreshErrors by repository.contextErrors.collectAsState()
     val connected by repository.onlineState.collectAsState()
     val scope = rememberCoroutineScope()
-    var filter by rememberSaveable { mutableStateOf(preferences) }
+    var filter by rememberSaveable { mutableStateOf(false) }
     var editing by remember { mutableStateOf<LocalContext?>(null) }
     var adding by rememberSaveable { mutableStateOf(false) }
     var conflict by remember { mutableStateOf<LocalContext?>(null) }
@@ -87,10 +87,8 @@ internal fun PersonalContextScreen(
             TextButton(onClick = onBack) { Text("Back") }
             TextButton(onClick = { adding = true }) { Text("Add") }
         }
-        Text(if (filter) "Preferences" else "Personal Context", color = Forest)
-        Row {
-            TextButton(onClick = { filter = false }, enabled = filter) { Text("All") }
-            TextButton(onClick = { filter = true }, enabled = !filter) { Text("Preferences") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Personal Context", style = androidx.compose.material3.MaterialTheme.typography.headlineMedium, color = Ink)
             TextButton(onClick = { repository.schedule(account) }) { Text("Refresh") }
         }
         if (!connected || active.offline) Text("Offline · Showing saved records", color = Amber)

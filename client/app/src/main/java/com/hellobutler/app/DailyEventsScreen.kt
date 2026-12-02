@@ -9,12 +9,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Surface
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -26,6 +45,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -39,6 +61,10 @@ internal fun DailyEventsScreen(
     repository: ButlerRepository,
     active: AppState.Active,
     onBack: () -> Unit,
+    onProfile: () -> Unit,
+    onPersonalContext: () -> Unit,
+    onLogout: () -> Unit,
+    onOpenConversation: (String) -> Unit,
     onOpenContext: (UpcomingOccurrence, Boolean) -> Unit,
     onSkipOccurrence: (UpcomingOccurrence) -> Unit,
 ) {
@@ -60,6 +86,9 @@ internal fun DailyEventsScreen(
     var loadComplete by remember(account, selectedDate) { mutableStateOf(false) }
     var loadFailed by remember(account, selectedDate) { mutableStateOf(false) }
     var refreshing by remember(account, selectedDate) { mutableStateOf(false) }
+    var profileMenu by rememberSaveable { mutableStateOf(false) }
+    var conversationOpen by rememberSaveable { mutableStateOf(false) }
+    var conversationMode by rememberSaveable { mutableStateOf("text") }
 
     LaunchedEffect(account, selectedDate) {
         refreshing = true
@@ -87,13 +116,55 @@ internal fun DailyEventsScreen(
         return
     }
 
-    BackHandler(onBack = onBack)
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onBack) { Text("Back") }
-            Text("Daily Events", color = Forest)
-            TextButton(onClick = { adding = true }) { Text("Add") }
+    BackHandler(enabled = conversationOpen, onBack = { conversationOpen = false })
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = androidx.compose.ui.Alignment.CenterVertically,
+        ) {
+            IdentityMark(height = 52)
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                Text(
+                    selectedDate.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Locale.getDefault()),
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                    fontSize = 26.sp,
+                    lineHeight = 32.sp,
+                    color = Ink,
+                )
+                Text(
+                    selectedDate.format(DateTimeFormatter.ofPattern("MMMM d")),
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                    color = Ink,
+                )
+            }
+            IconButton(onClick = { adding = true }) {
+                Icon(Icons.Filled.Add, contentDescription = "Add event", tint = Forest)
+            }
+            Box {
+                IconButton(onClick = { profileMenu = true }) {
+                    Icon(Icons.Filled.AccountCircle, contentDescription = "Profile menu", tint = Forest)
+                }
+                DropdownMenu(expanded = profileMenu, onDismissRequest = { profileMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Profile") },
+                        leadingIcon = { Icon(Icons.Filled.AccountCircle, null) },
+                        onClick = { profileMenu = false; onProfile() },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Personal Context") },
+                        leadingIcon = { Icon(Icons.Filled.MenuBook, null) },
+                        onClick = { profileMenu = false; onPersonalContext() },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Log out", color = Error) },
+                        leadingIcon = { Icon(Icons.Filled.Logout, null, tint = Error) },
+                        onClick = { profileMenu = false; onLogout() },
+                    )
+                }
+            }
         }
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(onClick = { selectedDateText = selectedDate.minusDays(1).toString() }) {
                 Text("Previous")
@@ -136,12 +207,27 @@ internal fun DailyEventsScreen(
                     .sortedWith(compareBy<LocalDailyEvent> { it.startTime }.thenBy { it.serverId ?: it.localId })
                 val anytime = cached.orEmpty().filter { it.startTime == null }
                     .sortedWith(compareBy<LocalDailyEvent> { it.title.orEmpty() }.thenBy { it.serverId ?: it.localId })
-                item { Text(if (selectedDate == LocalDate.now()) "Today" else "Events", color = Forest) }
+                val allEvents = timed + anytime
+                val completed = allEvents.count { it.achievement == "completed" }
+                item {
+                    Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
+                        Text(
+                            "Your day",
+                            style = androidx.compose.material3.MaterialTheme.typography.headlineMedium,
+                            color = Ink,
+                        )
+                        Text(
+                            "$completed of ${allEvents.size} complete",
+                            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                            color = Forest,
+                        )
+                    }
+                }
                 if (timed.isEmpty() && anytime.isEmpty()) {
                     item {
                         Text(
                             if (loadFailed) "Could not load events for this date. Try Refresh."
-                            else "No events for this date. Add an event to get started.",
+                            else "A clear day\n\nNothing is planned yet. Add an event or ask Butler to help organize your day.",
                         )
                     }
                 }
@@ -206,6 +292,63 @@ internal fun DailyEventsScreen(
             }
         }
     }
+    }
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = {
+                    conversationMode = "talk"
+                    conversationOpen = true
+                },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .border(1.dp, SubtleBorder, RoundedCornerShape(18.dp)),
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Surface, contentColor = Ink),
+            ) {
+                Icon(Icons.Filled.Mic, contentDescription = null, tint = Forest, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Talk")
+            }
+            Button(
+                onClick = {
+                    conversationMode = "text"
+                    conversationOpen = true
+                },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .border(1.dp, SubtleBorder, RoundedCornerShape(18.dp)),
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Surface, contentColor = Ink),
+            ) {
+                Icon(Icons.Filled.Keyboard, contentDescription = null, tint = Forest, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Text")
+            }
+        }
+    }
+    if (conversationOpen) {
+        Box(
+            Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().fillMaxSize(0.88f),
+                shape = RoundedCornerShape(28.dp),
+                color = Surface,
+                tonalElevation = 4.dp,
+            ) {
+                ConversationScreen(
+                    repository = repository,
+                    active = active,
+                    onSettings = onProfile,
+                    onDailyEvents = { conversationOpen = false },
+                    onClose = { conversationOpen = false },
+                    initialTextMode = conversationMode == "text",
+                )
+            }
+        }
+    }
     selectedUpcoming?.let { occurrence ->
         AlertDialog(
             onDismissRequest = { selectedUpcoming = null },
@@ -241,31 +384,48 @@ private fun DailyEventRow(
     onEdit: () -> Unit,
     onAchievement: (String) -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    val accent = when {
+        event.lifecycle == "cancelled" -> Outline
+        event.problem != null -> Error
+        event.operationId != null -> Amber
+        event.achievement == "completed" -> Forest
+        else -> if (event.localDate == LocalDate.now().toString()) Amber else Forest
+    }
+    val time = event.startTime?.let { start ->
+        "${if (event.precision == "approximate") "~" else ""}$start" +
+            event.endTime?.let { "–$it" }.orEmpty()
+    } ?: "Anytime"
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = if (event.achievement == "completed") PrimaryContainer else Surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, SubtleBorder),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Surface(
+                modifier = Modifier.width(4.dp).heightIn(min = 64.dp),
+                shape = RoundedCornerShape(2.dp),
+                color = accent,
+            ) {}
             Column(Modifier.weight(1f)) {
-                val time = event.startTime?.let { start ->
-                    "${if (event.precision == "approximate") "~" else ""}$start" +
-                        event.endTime?.let { "–$it" }.orEmpty()
-                } ?: "Anytime"
-                Text(time, color = Forest)
-                Text(event.title.orEmpty())
-                event.description?.takeIf { it.isNotBlank() }?.let { Text(it) }
-                event.reminderLeadMinutes?.let { Text("Reminder · $it min before", color = Forest) }
-                if (event.lifecycle == "cancelled") Text("Cancelled", color = Amber)
-                if (event.operationId != null) Text("Pending sync", color = Amber)
-                event.problem?.let { Text("Conflict · $it", color = Error) }
+                Text(time, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = Forest)
+                Text(event.title.orEmpty(), style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                event.description?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
+                }
+                val status = when {
+                    event.lifecycle == "cancelled" -> "Cancelled"
+                    event.problem != null -> "Conflict"
+                    event.operationId != null -> "Pending sync"
+                    event.achievement == "completed" -> "Completed"
+                    event.achievement == "not_completed" -> "Not completed"
+                    else -> null
+                }
+                status?.let { Text(it, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = if (it == "Conflict") Error else Forest) }
             }
-            TextButton(onClick = onEdit) { Text("Configure") }
-        }
-        if (event.classification == "achievable") {
-            Text("Achievement · ${event.achievement ?: "unknown"}")
-            Row {
-                TextButton(onClick = { onAchievement("completed") }) { Text("Completed") }
-                TextButton(onClick = { onAchievement("not_completed") }) { Text("Not completed") }
-                TextButton(onClick = { onAchievement("unknown") }) { Text("Unknown") }
+            IconButton(onClick = onEdit) {
+                androidx.compose.material3.Icon(Icons.Filled.MenuBook, contentDescription = "Configure ${event.title}", tint = Forest)
             }
         }
-        HorizontalDivider()
     }
 }

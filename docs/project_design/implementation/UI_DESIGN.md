@@ -1,6 +1,6 @@
 # Hello Butler shared UI design
 
-**Approved behavior** comes from the [product principles](../PRODUCT_PRINCIPLES.md) and the owning feature specs. One compact conversation offers Talk and Text. The proposed navigation below uses it as the authenticated home. Daily Events is the direct editor. Timeline timestamps overlay their selected blocks. Achievement confirmation is reversible and shares the actual event ID across surfaces.
+**Approved behavior** comes from the [product principles](../PRODUCT_PRINCIPLES.md) and the owning feature specs. The authenticated main screen displays Daily Events, Anytime Events and Upcoming Events. Conversation is a dismissible overlay entered through the fixed Talk and Text controls. Timeline timestamps overlay selected blocks. Achievement confirmation is reversible and shares the actual event ID across surfaces.
 
 The light visual identity and shared interaction conventions are approved. Layout sketches, navigation presentation and new widget treatments guide implementation. Wireframes are spatial guides. The [decision register](README.md#open-product-decisions) tracks policies that still need approval.
 
@@ -10,7 +10,7 @@ The light visual identity and shared interaction conventions are approved. Layou
 flowchart TD
     Launch["Launch or session restore"] --> Session{"Usable account?"}
     Session -->|No| Auth["Sign in or register"]
-    Session -->|Yes| Home["Conversation"]
+    Session -->|Yes| Home["Main Screen"]
     Auth -->|Success| Home
     Widget["Widget Open or Talk"] --> Gate["Resolve account and target"]
     Notification["Notification body or action"] --> Gate
@@ -18,9 +18,11 @@ flowchart TD
     Gate -->|Valid navigation target| Home
     Gate -->|Read or manage event| Events["Daily Events"]
     Gate -->|Eligible achievement action| Update["Update actual event"]
-    Home -->|Daily Events| Events
-    Home -->|Settings| Settings["User Settings"]
-    Settings -->|Sign out| Auth
+    Home -->|Profile menu| Profile["Profile"]
+    Home -->|Personal Context| Context["Personal Context"]
+    Home -->|Log out| Auth
+    Home -->|Talk or Text| Overlay["Conversation Overlay"]
+    Overlay -->|Close| Home
 ```
 
 ```mermaid
@@ -32,19 +34,16 @@ flowchart TD
     Detail -->|Back| Events
     Scope -->|Back| Events
     Review -->|Back| Caller["Originating screen"]
-    Settings["User Settings"] -->|Sound and Voice| Sound["Sound and Voice"]
-    Settings -->|Preferences or Personal Context| Context["Personal Context with filter"]
+    Profile["Profile"] -->|Personal Context| Context["Personal Context"]
     Context -->|Add or Edit| Editor["Context editor"]
     Editor -->|Back| Context
-    Sound -->|Back| Settings
-    Context -->|Back| Settings
 ```
 
-- Conversation's top bar contains Daily Events and Settings. If space requires it, move Settings into More and omit its standalone icon there. Use one app bar per destination. Talk and Text remain in the conversation footer. Press and hold Talk to record, then release to submit valid speech. The system Back gesture and leading Back button use the same behavior.
+- The main header contains Butler identity, weekday and date, Add Event and the anchored Profile dropdown. Talk and Text remain the only fixed application interaction buttons. Application Talk uses press-and-hold recording and release-to-submit. Conversation has a compact Butler header and Close action.
 - Session restoration resolves account ownership before showing private content. An eligible offline session can enter cached conversation. Sign out clears the private back stack and returns to authentication. A stale or foreign-account external action cannot silently resume after sign-in.
 - Widget **Open** targets the current conversation. Tap **Talk** to transfer into visible recording after session and permission checks, with **Stop and Send** and **Cancel**. Both gestures use the same [Natural Interaction path](04_NATURAL_INTERACTION.md#business-rules). Leave widget long-press to the launcher. See [Home Screen Widget](11_HOME_SCREEN_WIDGET.md) for the handoff.
 - Android notification body taps resolve the current event. Opening reminders and prompts target their available conversation block, with Daily Events as fallback if no block is visible. Briefing content taps open read-only review. Eligible completion actions can update the event directly. A missing, cancelled or unauthorized target opens the safe owning surface with neutral feedback. [Event Execution](08_EVENT_EXECUTION.md) owns eligibility.
-- Daily Events and Settings return to the conversation and restore its scroll. Internal review returns to its caller. A direct external entry builds the safe parent route, with Conversation as its authenticated root. Back dismisses the topmost keyboard, overlay or dialog before navigating, subject to active recording and draft rules.
+- Closing Conversation returns directly to the event list without changing its scroll position. Reopening restores history. Profile, Personal Context and editors are destinations from the main header or overlay. A direct external entry builds the safe parent route with the Main Screen as authenticated root. Back dismisses the topmost keyboard, overlay or dialog before navigating, subject to active recording and draft rules.
 
 
 ## Shared visual language
@@ -63,7 +62,7 @@ flowchart TD
 | Accessibility and responsiveness | Support large font, TalkBack, IME and system bars. Use logical focus order, announce changing status without stealing focus, and provide content descriptions for unlabeled icons. Allow layout to wrap and scroll before truncating required controls. On wide devices center a readable content column |
 
 
-Use primary container `#D6EEE1` with ink `#12392D`, secondary `#66583F` and container `#E9DCC6`, surface `#FFFDF7`, surface variant `#E9ECE6`, and outlines `#747B75` and `#D4D8D2`. Use white on Forest. Authentication uses a 24 dp side gutter, 28 dp card radius and 20 dp inner padding, with Google above the email form. Use rounded outlined fields and a full-width Forest primary button. Settings keeps the same field hierarchy and clear screen-level Save. Event cards place time beside title and status, and use a dedicated editor for deliberate changes.
+Use primary container `#D6EEE1` with on-primary-container ink `#12392D`, secondary `#66583F` and container `#E9DCC6`, surface `#FFFDF7`, surface variant `#E9ECE6`, and outlines `#747B75` and `#D4D8D2`. Use white on Forest. Authentication uses a 24 dp side gutter, 28 dp card radius and 20 dp inner padding, with Google above the email form. Use rounded outlined fields and a full-width Forest primary button. Profile keeps the same field hierarchy and clear screen-level Save. Event cards place time beside title and status, and use a dedicated editor for deliberate changes.
 
 ## Butler identity
 
@@ -77,4 +76,4 @@ Preserve the original Butler artwork in `client/app/src/main/res/drawable-nodpi/
 
 ## Screen ownership
 
-[Authentication](01_AUTHENTICATION.md) owns the signed-out gate. [User Settings](02_USER_SETTINGS.md) owns account and sound controls. [Personal Context](03_PERSONAL_CONTEXT.md) owns lists, filters and direct edits. [Natural Interaction](04_NATURAL_INTERACTION.md) owns the conversation/composer. [Daily Event Management](05_DAILY_EVENT_MANAGEMENT.md) owns event editors. [Morning Brief](09_MORNING_BRIEF.md) and [Evening Summary](10_EVENING_SUMMARY.md) own their read-only content. [Home Screen Widget](11_HOME_SCREEN_WIDGET.md) owns launcher layout.
+[Authentication](01_AUTHENTICATION.md) owns the signed-out gate. [User Settings](02_USER_SETTINGS.md) owns Profile and Log out. [Personal Context](03_PERSONAL_CONTEXT.md) owns the unified list and direct edits. [Natural Interaction](04_NATURAL_INTERACTION.md) owns the dismissible conversation overlay/composer. [Daily Event Management](05_DAILY_EVENT_MANAGEMENT.md) owns the main event screen and editors. [Morning Brief](09_MORNING_BRIEF.md) and [Evening Summary](10_EVENING_SUMMARY.md) own their read-only content. [Home Screen Widget](11_HOME_SCREEN_WIDGET.md) owns launcher layout.

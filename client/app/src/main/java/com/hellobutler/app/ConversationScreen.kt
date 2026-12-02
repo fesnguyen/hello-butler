@@ -21,11 +21,18 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -89,12 +96,14 @@ internal fun ConversationScreen(
     active: AppState.Active,
     onSettings: () -> Unit,
     onDailyEvents: () -> Unit,
+    onClose: () -> Unit = onDailyEvents,
+    initialTextMode: Boolean = false,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val recorder = remember { TalkRecorder(scope) }
-    var composing by rememberSaveable { mutableStateOf(false) }
+    var composing by rememberSaveable(initialTextMode) { mutableStateOf(initialTextMode) }
     var draft by rememberSaveable { mutableStateOf("") }
     var recording by remember { mutableStateOf<String?>(null) }
     var sending by remember { mutableStateOf(false) }
@@ -197,15 +206,18 @@ internal fun ConversationScreen(
     Column(Modifier.fillMaxSize().imePadding()) {
         // Fixed heading and account settings.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Hello Butler", fontFamily = FontFamily.Serif, fontSize = 26.sp, color = Ink)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDailyEvents, enabled = !sending) { Text("Daily Events") }
-                IconButton(onClick = onSettings, enabled = !sending) {
-                    Icon(Icons.Filled.Settings, "Settings", tint = Forest)
+                IdentityMark(height = 44)
+                Column(Modifier.padding(start = 8.dp)) {
+                    Text("Butler", fontFamily = FontFamily.Serif, fontSize = 21.sp, color = Ink)
+                    Text("Here with your day", fontSize = 12.sp, color = Forest)
                 }
+            }
+            IconButton(onClick = onClose, enabled = !sending) {
+                Icon(Icons.Filled.Close, "Close conversation", tint = Ink)
             }
         }
         HorizontalDivider()
@@ -242,25 +254,23 @@ internal fun ConversationScreen(
                     Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // Keep the hold target composed while listening so its original pointer owns release.
                     TalkControl(
                         enabled = enabled,
                         listening = recording == "hold",
-                        onTap = { begin("tap") },
+                        onTap = {},
                         onHold = { begin("hold") },
                         onRelease = { if (recording == "hold") { recording = null; beep?.release(); beep = null; accept(null, true) } },
                         onCancel = { if (recording == "hold") cancel() },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     )
-                    when (recording) {
-                        "hold" -> TextButton(onClick = ::cancel) { Text("Cancel") }
-                        "tap" -> {
-                            TextButton(onClick = { recording = null; beep?.release(); beep = null; accept(null, true) }) { Text("Stop and Send") }
-                            TextButton(onClick = ::cancel) { Text("Cancel") }
-                        }
-                        else -> {
-                            TextButton(onClick = { begin("tap") }, enabled = enabled) { Text("Tap to talk") }
-                            Button(onClick = { composing = true }, enabled = enabled) { Text("Text") }
-                        }
+                    Button(
+                        onClick = { composing = true },
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Filled.Keyboard, null, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Text")
                     }
                 }
             }
@@ -277,6 +287,7 @@ private fun TalkControl(
     onHold: () -> Unit,
     onRelease: () -> Unit,
     onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val enabledNow by androidx.compose.runtime.rememberUpdatedState(enabled)
     val start by androidx.compose.runtime.rememberUpdatedState(onHold)
@@ -285,7 +296,7 @@ private fun TalkControl(
     Surface(
         shape = androidx.compose.material3.MaterialTheme.shapes.large,
         color = if (enabled || listening) Forest else Cream,
-        modifier = Modifier
+        modifier = modifier
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -318,11 +329,15 @@ private fun TalkControl(
                 }
             },
     ) {
-        Text(
-            if (listening) "Listening…" else "Talk",
-            color = if (enabled || listening) Color.White else Forest,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Mic, null, tint = if (enabled || listening) Color.White else Forest, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (listening) "Listening…" else "Talk", color = if (enabled || listening) Color.White else Forest)
+        }
     }
 }
 

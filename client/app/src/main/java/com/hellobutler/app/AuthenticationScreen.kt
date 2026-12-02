@@ -140,7 +140,7 @@ internal fun AuthenticationScreen(
     ) {
         IdentityMark(height = 136)
         Text(
-            text = if (registration) "Create your account" else "Welcome back",
+            text = if (registration) "Create your account" else "Hello Butler",
             fontFamily = FontFamily.Serif,
             fontSize = 32.sp,
             lineHeight = 38.sp,

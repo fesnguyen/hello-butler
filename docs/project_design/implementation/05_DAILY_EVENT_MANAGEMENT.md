@@ -10,7 +10,7 @@ Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed 
 
 | Position | Daily Events screen | Event editor |
 |---|---|---|
-| App bar | Back to conversation, **Daily Events**, selected local date, Add action | Back, **New event** or **Event details** |
+| Header | Butler identity, weekday and date, Add Event and Profile dropdown | Back, **New event** or **Event details** |
 | Scroll body | Timed rows in ascending schedule order, then Anytime rows in stable order. Time or approximate label on leading edge, title/description center, status and Configure on trailing edge. Reminder lead visible below title. **Upcoming** section follows, with date and Ongoing labels | Title, multiline description, local date, optional start, optional duration or end with clear action, classification, reminder toggle/lead. For existing achievable events show selected **Completed**/**Not completed** and unknown state when unset. For briefing events show delivery state and **View briefing** |
 | Footer | Empty state offers **Add event**. Refresh feedback is inline, cached plan stays visible. Upcoming has its own empty state | **Cancel**, **Save**. Existing records offer **Cancel event** and **Delete** as separate actions, with explicit confirmation. Footer stays reachable above IME and system insets |
 

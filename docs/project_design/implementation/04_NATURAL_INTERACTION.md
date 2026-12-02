@@ -2,15 +2,15 @@
 
 ## Objective and scope
 
-Provide one compact chronological conversation for typed messages, faithful transcriptions, Butler answers and questions, proactive content, reminders, achievement confirmation and both briefings. The only natural interaction controls are **Talk** and **Text**. This first milestone lets Butler understand the user and learn context. [Task Fulfillment](06_BUTLER_TASK_FULFILLMENT.md) adds event operations through the same entry point. [Daily Event Management](05_DAILY_EVENT_MANAGEMENT.md) owns direct editing.
+Provide one compact chronological conversation overlay for typed messages, faithful transcriptions, Butler answers and questions, proactive content, reminders, achievement confirmation and both briefings. The overlay is opened from the fixed **Talk** and **Text** controls on the Daily Events main screen. Application Talk uses press-and-hold; widget Talk uses tap-to-start. This first milestone lets Butler understand the user and learn context. [Task Fulfillment](06_BUTLER_TASK_FULFILLMENT.md) adds event operations through the same entry point. [Daily Event Management](05_DAILY_EVENT_MANAGEMENT.md) owns direct editing.
 
 ## Detailed UI design
 
-Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed screen treatment. **Day** is the Daily Events shortcut, and the gear opens Settings.
+Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed overlay treatment. The main screen supplies the fixed Talk and Text controls; Profile navigation belongs to the anchored dropdown.
 
 | Position | Default | Selected block / active action |
 |---|---|---|
-| Top app bar | Hello Butler · Daily Events and Settings actions | Header stays stable while conversation scrolls |
+| Overlay header | Butler identity, compact subtitle and Close action | Header stays stable while conversation scrolls |
 | Timeline upper/middle | Left Butler bubbles and event blocks, right user bubbles. Compact wrapping text; no repeated avatars, sender labels or always-visible time | A timestamp appears immediately above the selected item as an overlay in the viewport. The row keeps its original size and neighbors keep their positions |
 | Timeline tail | Latest entries, with pending/failed state beside its own message | New entries follow when already near the bottom. Preserve the reading position while viewing older messages, and offer a way to jump to the latest |
 | Footer | **Talk** and **Text** above the navigation inset | Talk swaps to Listening and Cancel feedback. Text opens an inline keyboard-aware composer with draft, Send and Cancel. Keep the timeline visible |
@@ -50,7 +50,7 @@ Active recording                      Text composer
 +--------------------------------+    +---------------------------------+
 ~~~
 
-In the main app, press and hold **Talk** to record and release to submit valid speech. A tap on [widget Talk](11_HOME_SCREEN_WIDGET.md#talk-and-navigation) starts visible recording in the foreground conversation. This capture, and the accessible in-app tap alternative, show **Stop and Send** and **Cancel** in place of the hold hint. Permission denial leaves Text available and explains how to enable the mic. In text composition Send is disabled for a blank draft. The timeline is the scroll area and the controls shown below the divider stay fixed above the IME.
+In the main app, press and hold **Talk** to record and release to submit valid speech. No separate tap-to-talk control is shown in the application. A tap on [widget Talk](11_HOME_SCREEN_WIDGET.md#talk-and-navigation) starts visible recording in the foreground conversation and shows **Stop and Send** and **Cancel**. Permission denial leaves Text available and explains how to enable the mic. In text composition Send is disabled for a blank draft. The timeline is the scroll area and the controls shown below the divider stay fixed above the IME.
 
 ~~~text
 Online pending              Offline pending             Failed
@@ -82,7 +82,7 @@ The selected example uses the same row boundaries. Render the timestamp in the o
 |---|---|---|
 | Tap Text, type, then Send | Keep draft until it is durably accepted locally. Blank input disables Send. Render the typed text and pending state immediately | Place the actual reply in the same timeline. Back or Cancel closes the composer without submitting. If the draft has text, allow returning to it in the same session |
 | Hold Talk, speak, release | On actual recording start show mic feedback and play listening cue. Validate capture before creating or superseding a request | Send eligible audio and render faithful transcript when received. A quick release or silent clip returns idle without an error bubble. Cancel, sliding outside the active gesture, leaving the recording context or permission failure discards the clip and sends nothing |
-| Tap widget Talk or use the accessible in-app tap action | Start the same foreground capture after permission, with visible **Stop and Send** and **Cancel** controls | Stop and Send submits only eligible speech. Cancel discards the recording; denial leaves Text available and explains how to enable the mic |
+| Tap widget Talk | Start the same foreground capture after permission, with visible **Stop and Send** and **Cancel** controls | Stop and Send submits only eligible speech. Cancel discards the recording; denial leaves Text available and explains how to enable the mic |
 | Submit valid input while previous online work is pending | Mark older unfinished request superseded, queue cancellation, show latest as pending | Discard obsolete progress and stop uncommitted work. If older work already committed, reflect accepted changes and its actual persisted outcome rather than undoing it |
 | Submit offline | Save one eligible request and show **Waiting for connection** | Disable additional submissions while it remains unresolved. Reconnect resumes the same request ID. Terminal success, failure or permitted cancellation restores controls |
 | Tap a block | Toggle its timestamp without layout changes | A briefing review or achievement action inside the block keeps its own behavior |

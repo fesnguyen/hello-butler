@@ -55,7 +55,7 @@ Google account picker                 Sign-in failure
 | Enter email/password, tap primary action | Validate email and required credentials, show inline error or busy state | Valid registration or login opens the account's conversation after local session installation. Duplicate email on registration offers sign-in. Invalid credentials preserve the form and allow retry |
 | Tap Continue with Google | Open system account picker and submit selected proof once for server verification | Dismissal returns to idle. Unavailable or rejected provider shows actionable error and leaves the email form available |
 | Launch with a cached session | Restore account ownership before displaying cached content, then refresh when possible | Network failure keeps access to that account's available offline data. Definitive rejection returns to sign in and hides all private surfaces |
-| Tap Sign out in Settings and confirm | Gate private surfaces immediately and invalidate local access while handling revocation | Return to sign in even if offline. Widget, playback, notifications and pending account jobs stop exposing the previous account. Cancelling confirmation leaves the session active |
+| Tap Log out in the Profile dropdown | Gate private surfaces immediately and invalidate local access while handling revocation | Return to sign in even if offline. Widget, playback, notifications and pending account jobs stop exposing the previous account |
 
 ## Business rules
 

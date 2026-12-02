@@ -2,7 +2,7 @@
 
 ## Objective and scope
 
-Let Butler learn relevant facts, routines, preferences, commitments and temporary circumstances from conversation. Let users view, add, correct or remove the same information directly. Preferences is a filtered view within that model. [Events](05_DAILY_EVENT_MANAGEMENT.md) owns its derived Upcoming view and [Settings](02_USER_SETTINGS.md) its entry points.
+Let Butler learn relevant facts, routines, preferences, commitments and temporary circumstances from conversation. Let users view, add, correct or remove the same information directly. Facts and preferences share one unified Personal Context collection; Butler-learned and manually entered records have identical ownership and editing behavior. [Events](05_DAILY_EVENT_MANAGEMENT.md) owns its derived Upcoming view and [User Settings](02_USER_SETTINGS.md) owns the Profile entry to Personal Context.
 
 ## Detailed UI design
 
@@ -10,7 +10,7 @@ Use the [shared UI conventions](UI_DESIGN.md). The wireframes show the proposed 
 
 | Surface | Header | Body | Footer and states |
 |---|---|---|---|
-| Personal Context | Back, title, Add | Vertically scroll grouped lists for Preferences, Personal information, Routines, Commitments and Temporary circumstances. Row shows content first and optional dates or recurrence below; skipped one-date exceptions are labeled | Empty group has one Add affordance. Pending local edits have a small “Pending sync” label. Load cached rows first; show Retry if refresh failed |
+| Personal Context | Back, title, Add | Vertically scroll one unified list. Row shows natural-language content first and optional temporal details below. Butler origin is not shown as a separate category or navigation mode | Empty list offers Add. Pending local edits have a small “Pending sync” label. Load cached rows first; show Retry if refresh failed |
 | Context editor | Back, **Add** or **Edit** with category | Category, multiline content, and applicability controls only when relevant, including local dates, optional time, recurrence or scope. A one-date exception can be skipped or restored | Cancel and Save; existing records offer Delete and confirmation. Keep active field and errors above the keyboard |
 
 Dates appear in the user's locale. An indefinite preference does not show empty date fields. Show active choices with semantics and text, and allow wrapping at large font sizes. A stale conflict shows the pending proposal and current accepted value, with an explicit way to review rather than an unexplained reversion.
@@ -43,13 +43,13 @@ Dates appear in the user's locale. An indefinite preference does not show empty 
 +--------------------------------+
 ~~~
 
-Settings opens either the full list or the Preferences filter. Add starts the same editor with a new record and a category from the current filter when applicable. Temporary context shows a date range instead of recurrence by default. Routines can show repeat controls. The list, fields and review body scroll below a fixed header, and editor actions remain reachable above the IME.
+Profile opens the unified Personal Context list. Add starts the same editor with a documented default category for ordinary information. Temporary context shows a date range instead of recurrence by default. Routines can show repeat controls. The list, fields and review body scroll below a fixed header, and editor actions remain reachable above the IME.
 
 ~~~text
-Add temporary context                 Preferences filter
+Add temporary context                 Unified Personal Context
 +--------------------------------+    +--------------------------------+
 | [Back] Add context             |    | [Back] Personal Context  [Add] |
-| Category [Temporary       v]   |    | [All]      [✓ Preferences]     |
+| Category [Temporary       v]   |    |                                |
 | [ Taking a few days off    ]   |    |                                |
 | Starts [4 Dec]  Ends [6 Dec]   |    | I prefer waking at 06:00    >  |
 +--------------------------------+    | I enjoy walking in the park >  |
@@ -85,7 +85,7 @@ A five-day temporary circumstance still applies through day five even when it le
 ## Acceptance scenarios
 
 - **Given** usual wake time 06:00, **When** tomorrow is corrected to 07:00, **Then** tomorrow uses 07:00 and the following day still uses 06:00.
-- **Given** a preference edited offline, **When** Save succeeds locally, **Then** Settings shows the same preference as pending and reconnection syncs it once.
+- **Given** a preference edited offline, **When** Save succeeds locally, **Then** Personal Context shows the same record as pending and reconnection syncs it once.
 - **Given** a gym series with a daily override on Wednesday, **When** the series is shifted, **Then** in-scope occurrences update and Wednesday's explicit override survives.
 - **Given** a recurring gym commitment, **When** today's occurrence is skipped, **Then** Upcoming omits it today and the baseline gym remains applicable on later dates.
 - **Given** a completed event from an expired commitment, **When** context cleanup runs, **Then** the historical daily event stays visible.
