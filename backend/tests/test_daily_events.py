@@ -81,6 +81,26 @@ async def test_reschedule_preserves_identity_achievement_and_duration(client):
 
 
 @pytest.mark.asyncio
+async def test_explicit_null_clears_precision_instead_of_defaulting_exact(client):
+    headers = bearer(await register(client))
+    event = await create(client, headers, start_time="09:00", precision=None)
+    assert event["precision"] is None
+
+    updated = await mutate(
+        client,
+        headers,
+        {
+            "operation": "update",
+            "event_id": event["id"],
+            "expected_revision": 1,
+            "changes": {"precision": None},
+        },
+    )
+    assert updated["outcome"] == "accepted"
+    assert updated["event"]["precision"] is None
+
+
+@pytest.mark.asyncio
 async def test_cancel_retains_record_and_delete_leaves_no_resurrectable_content(client):
     """Cancellation keeps the lifecycle; deletion leaves a tombstone that rejects later edits."""
     headers = bearer(await register(client))
@@ -92,10 +112,21 @@ async def test_cancel_retains_record_and_delete_leaves_no_resurrectable_content(
     )
     assert cancelled["event"]["lifecycle"] == "cancelled"
     assert (await day_events(client, headers))[0]["lifecycle"] == "cancelled"
+    corrected = await mutate(
+        client,
+        headers,
+        {
+            "operation": "correct_achievement",
+            "event_id": event["id"],
+            "expected_revision": 2,
+            "achievement": "completed",
+        },
+    )
+    assert corrected["event"]["achievement"] == "completed"
     deleted = await mutate(
         client,
         headers,
-        {"operation": "delete", "event_id": event["id"], "expected_revision": 2},
+        {"operation": "delete", "event_id": event["id"], "expected_revision": 3},
     )
     assert deleted["event"]["lifecycle"] == "deleted" and deleted["event"]["title"] is None
     assert await day_events(client, headers) == []
@@ -105,11 +136,11 @@ async def test_cancel_retains_record_and_delete_leaves_no_resurrectable_content(
         {
             "operation": "update",
             "event_id": event["id"],
-            "expected_revision": 3,
+            "expected_revision": 4,
             "changes": {"title": "Back again"},
         },
     )
-    assert stale == {"outcome": "invalid", "event": None, "reason": "not_found"}
+    assert stale["outcome"] == "invalid" and stale["reason"] == "not_found"
 
 
 @pytest.mark.asyncio
@@ -126,8 +157,35 @@ async def test_invalid_timing_and_reminders_are_rejected(client):
         result = await mutate(
             client, headers, {"operation": "create", "title": "X", "local_date": DAY, **fields}
         )
-        assert result == {"outcome": "invalid", "event": None, "reason": reason}
+        assert result["outcome"] == "invalid" and result["reason"] == reason
     assert await day_events(client, headers) == []
+
+
+@pytest.mark.asyncio
+async def test_unknown_duration_conflicts_when_an_interval_covers_its_known_start(client):
+    headers = bearer(await register(client))
+    await create(client, headers, start_time="10:00")
+    conflict = await mutate(
+        client,
+        headers,
+        {
+            "operation": "create",
+            "title": "Work block",
+            "local_date": DAY,
+            "start_time": "09:00",
+            "end_time": "11:00",
+        },
+    )
+    adjacent = await create(
+        client,
+        headers,
+        title="Before gym",
+        start_time="09:00",
+        end_time="10:00",
+    )
+    assert conflict["outcome"] == "invalid"
+    assert conflict["reason"] == "schedule_conflict"
+    assert adjacent["end_time"] == "10:00:00"
 
 
 @pytest.mark.asyncio
@@ -182,7 +240,7 @@ async def test_fixed_commitment_blocks_overlap_and_separate_occurrences_stay_ind
             "duration_minutes": 60,
         },
     )
-    assert blocked == {"outcome": "invalid", "event": None, "reason": "fixed_commitment_conflict"}
+    assert blocked["outcome"] == "invalid" and blocked["reason"] == "schedule_conflict"
     morning = await create(
         client, headers, title="Work AM", start_time="08:00", duration_minutes=180
     )
@@ -234,7 +292,7 @@ async def test_other_accounts_cannot_read_or_change_events(client):
         other,
         {"operation": "cancel", "event_id": event["id"], "expected_revision": 1},
     )
-    assert result == {"outcome": "invalid", "event": None, "reason": "not_found"}
+    assert result["outcome"] == "invalid" and result["reason"] == "not_found"
 
 
 async def submit(client, headers, text: str) -> UUID:
@@ -292,6 +350,12 @@ async def test_partial_butler_success_keeps_independent_work_and_reports_truthfu
     assert final["outcome"] == "resolved"
     result = (await client.get(f"/account/interactions/{request_id}", headers=headers)).json()
     assert [o["outcome"] for o in result["outcomes"]] == ["conflict", "accepted"]
+    assert [o["kind"] for o in result["outcomes"]] == ["event", "event"]
+    assert [o["operation_index"] for o in result["outcomes"]] == [0, 1]
+    operation_ids = [o["operation_id"] for o in result["outcomes"]]
+    assert all(operation_ids) and len(set(operation_ids)) == 2
+    replay = (await client.get(f"/account/interactions/{request_id}", headers=headers)).json()
+    assert replay["outcomes"] == result["outcomes"]
     reply = result["messages"][-1]["text"]
     assert "couldn't update" in reply and "I added “Reading”." in reply
     assert "Gym is at 8 PM" not in reply
@@ -357,5 +421,363 @@ async def test_upcoming_derives_ongoing_and_future_commitments_without_storing_t
     await add_context("Trip next month", "2027-01-15")
     await add_context("Ended last week", "2026-11-20")
     response = await client.get("/account/context/upcoming", headers=headers, params={"day": DAY})
-    names = {record["value"]["content"] for record in response.json()}
+    names = {item["record"]["value"]["content"] for item in response.json()}
     assert names == {"Ongoing project", "Trip next month"}
+
+
+@pytest.mark.asyncio
+async def test_reminder_default_has_no_unapproved_maximum_and_requires_exact_start(client):
+    headers = bearer(await register(client))
+    defaulted = await create(
+        client,
+        headers,
+        start_time="10:00",
+        reminder_enabled=True,
+    )
+    long_lead = await create(
+        client,
+        headers,
+        start_time="11:00",
+        reminder_enabled=True,
+        reminder_lead_minutes=2880,
+    )
+    approximate = await mutate(
+        client,
+        headers,
+        {
+            "operation": "create",
+            "title": "Approximate",
+            "local_date": DAY,
+            "start_time": "12:00",
+            "precision": "approximate",
+            "reminder_enabled": True,
+        },
+    )
+    assert defaulted["reminder_lead_minutes"] == 5
+    assert long_lead["reminder_lead_minutes"] == 2880
+    assert approximate["outcome"] == "invalid"
+    assert approximate["reason"] == "reminder_requires_exact_start"
+
+
+@pytest.mark.asyncio
+async def test_flexible_overlap_and_same_start_without_end_are_detected(client):
+    headers = bearer(await register(client))
+    await create(client, headers, start_time="10:00", end_time="11:00")
+    overlapping = await mutate(
+        client,
+        headers,
+        {
+            "operation": "create",
+            "title": "Flexible overlap",
+            "local_date": DAY,
+            "start_time": "10:30",
+            "end_time": "11:30",
+        },
+    )
+    same_start = await mutate(
+        client,
+        headers,
+        {
+            "operation": "create",
+            "title": "Same start",
+            "local_date": DAY,
+            "start_time": "10:00",
+        },
+    )
+    authorized = await create(
+        client,
+        headers,
+        title="Intentional overlap",
+        start_time="10:30",
+        end_time="11:30",
+        allow_overlap=True,
+    )
+    later_unknown = await create(client, headers, title="Unknown end", start_time="11:30")
+    assert overlapping["reason"] == "schedule_conflict"
+    assert same_start["reason"] == "schedule_conflict"
+    assert authorized["overlap_authorized"] is True
+    assert later_unknown["end_time"] is None
+
+
+@pytest.mark.asyncio
+async def test_disabling_reminder_cannot_be_overridden_by_a_supplied_lead(client):
+    headers = bearer(await register(client))
+    event = await create(client, headers, start_time="10:00", reminder_enabled=True)
+    contradictory = await mutate(
+        client,
+        headers,
+        {
+            "operation": "update",
+            "event_id": event["id"],
+            "expected_revision": 1,
+            "changes": {"reminder_enabled": False, "reminder_lead_minutes": 5},
+        },
+    )
+    disabled = await mutate(
+        client,
+        headers,
+        {
+            "operation": "update",
+            "event_id": event["id"],
+            "expected_revision": 1,
+            "changes": {"reminder_enabled": False},
+        },
+    )
+    assert contradictory["reason"] == "reminder_disabled_has_lead"
+    assert disabled["outcome"] == "accepted"
+    assert disabled["event"]["reminder_lead_minutes"] is None
+
+
+@pytest.mark.asyncio
+async def test_source_occurrence_is_account_owned_and_unique(client):
+    headers = bearer(await register(client))
+    response = await client.put(
+        f"/account/context/mutations/{uuid4()}",
+        headers=headers,
+        json={
+            "action": "add",
+            "value": {
+                "category": "routine",
+                "content": "Gym",
+                "weekdays": [2],
+            },
+        },
+    )
+    context_id = response.json()["record"]["id"]
+    first = await create(client, headers, source_context_id=context_id)
+    duplicate = await mutate(
+        client,
+        headers,
+        {
+            "operation": "create",
+            "title": "Second gym",
+            "local_date": DAY,
+            "source_context_id": context_id,
+        },
+    )
+    assert first["source_context_id"] == context_id
+    assert first["source_occurrence_key"] == DAY
+    assert duplicate["outcome"] == "invalid"
+    assert duplicate["reason"] == "source_occurrence_exists"
+
+
+@pytest.mark.asyncio
+async def test_upcoming_filters_categories_and_applies_single_date_exceptions(client):
+    headers = bearer(await register(client))
+
+    async def add(value: dict) -> dict:
+        response = await client.put(
+            f"/account/context/mutations/{uuid4()}",
+            headers=headers,
+            json={"action": "add", "value": value},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["record"]
+
+    routine = await add(
+        {
+            "category": "routine",
+            "content": "Gym",
+            "start_date": DAY,
+            "weekdays": [2],
+        }
+    )
+    await add({"category": "preference", "content": "Prefers evenings"})
+    await add({"category": "personal_information", "content": "Works in software"})
+    await add(
+        {
+            "category": "commitment",
+            "content": "Expired",
+            "end_date": "2026-11-30",
+        }
+    )
+    await add(
+        {
+            "category": "routine",
+            "content": "Skip gym today",
+            "start_date": DAY,
+            "end_date": DAY,
+            "exception_to": routine["id"],
+        }
+    )
+    response = await client.get(
+        "/account/context/upcoming",
+        headers=headers,
+        params={"day": DAY, "through": DAY},
+    )
+    items = response.json()
+    assert len(items) == 1
+    assert items[0]["record"]["value"]["content"] == "Skip gym today"
+    assert items[0]["occurrence_date"] == DAY
+
+
+@pytest.mark.asyncio
+async def test_upcoming_suppression_skips_one_occurrence_only(client):
+    headers = bearer(await register(client))
+    routine_response = await client.put(
+        f"/account/context/mutations/{uuid4()}",
+        headers=headers,
+        json={"action": "add", "value": {"category": "routine", "content": "Gym"}},
+    )
+    routine = routine_response.json()["record"]
+    skipped_response = await client.put(
+        f"/account/context/mutations/{uuid4()}",
+        headers=headers,
+        json={
+            "action": "add",
+            "value": {
+                "category": "routine",
+                "content": "Gym",
+                "start_date": DAY,
+                "end_date": DAY,
+                "exception_to": routine["id"],
+                "suppressed": True,
+            },
+        },
+    )
+    assert skipped_response.json()["outcome"] == "accepted"
+
+    skipped = await client.get(
+        "/account/context/upcoming",
+        headers=headers,
+        params={"day": DAY, "through": DAY},
+    )
+    following = await client.get(
+        "/account/context/upcoming",
+        headers=headers,
+        params={"day": "2026-12-03", "through": "2026-12-03"},
+    )
+    assert skipped.json() == []
+    assert [item["record"]["value"]["content"] for item in following.json()] == ["Gym"]
+
+
+@pytest.mark.asyncio
+async def test_coordinated_schedule_swap_accepts_final_state_atomically(client):
+    headers = bearer(await register(client))
+    first = await create(client, headers, title="First", start_time="09:00", duration_minutes=60)
+    second = await create(client, headers, title="Second", start_time="10:00", duration_minutes=60)
+    request_id = await submit(client, headers, "Swap First and Second")
+    decision = parse_decision(
+        json.dumps(
+            {
+                "proposals": [],
+                "event_operations": [
+                    {
+                        "operation": "update",
+                        "event_id": first["id"],
+                        "expected_revision": 1,
+                        "coordination_group": "swap",
+                        "changes": {"start_time": "10:00"},
+                    },
+                    {
+                        "operation": "update",
+                        "event_id": second["id"],
+                        "expected_revision": 1,
+                        "coordination_group": "swap",
+                        "changes": {"start_time": "09:00"},
+                    },
+                ],
+                "response": "I swapped them.",
+            }
+        )
+    )
+
+    async def decide(_context, _audio):
+        return decision
+
+    state = await next_attempt(database)
+    assert state and state["request_id"] == request_id
+    await interaction_graph(database, settings, decide).ainvoke(state)
+    events = {event["id"]: event for event in await day_events(client, headers)}
+    assert events[first["id"]]["start_time"] == "10:00:00"
+    assert events[first["id"]]["end_time"] == "11:00:00"
+    assert events[second["id"]]["start_time"] == "09:00:00"
+    assert events[second["id"]]["end_time"] == "10:00:00"
+
+
+@pytest.mark.asyncio
+async def test_failed_coordinated_group_rolls_back_but_independent_event_succeeds(client):
+    headers = bearer(await register(client))
+    request_id = await submit(client, headers, "Plan two overlapping things and add a note")
+    decision = parse_decision(
+        json.dumps(
+            {
+                "proposals": [],
+                "event_operations": [
+                    {
+                        "operation": "create",
+                        "title": "First",
+                        "local_date": DAY,
+                        "start_time": "09:00",
+                        "end_time": "10:00",
+                        "coordination_group": "bad-plan",
+                    },
+                    {
+                        "operation": "create",
+                        "title": "Second",
+                        "local_date": DAY,
+                        "start_time": "09:30",
+                        "end_time": "10:30",
+                        "coordination_group": "bad-plan",
+                    },
+                    {"operation": "create", "title": "Note", "local_date": DAY},
+                ],
+                "response": "I made the changes.",
+            }
+        )
+    )
+
+    async def decide(_context, _audio):
+        return decision
+
+    state = await next_attempt(database)
+    assert state and state["request_id"] == request_id
+    await interaction_graph(database, settings, decide).ainvoke(state)
+    events = await day_events(client, headers)
+    assert [event["title"] for event in events] == ["Note"]
+
+
+@pytest.mark.asyncio
+async def test_event_idempotency_distinguishes_omitted_from_explicit_null(client):
+    headers = bearer(await register(client))
+    event = await create(client, headers, description="Keep until cleared")
+    operation_id = uuid4()
+    cleared = await mutate(
+        client,
+        headers,
+        {
+            "operation": "update",
+            "event_id": event["id"],
+            "expected_revision": 1,
+            "changes": {"description": None},
+        },
+        operation_id,
+    )
+    assert cleared["event"]["description"] is None
+    replay_with_omission = await client.put(
+        f"{EVENTS}/mutations/{operation_id}",
+        headers=headers,
+        json={
+            "operation": "update",
+            "event_id": event["id"],
+            "expected_revision": 1,
+            "changes": {},
+        },
+    )
+    assert replay_with_omission.status_code == 409
+
+
+def test_provider_decision_has_no_artificial_twelve_event_operation_limit():
+    decision = parse_decision(
+        json.dumps(
+            {
+                "proposals": [],
+                "event_operations": [
+                    {"operation": "create", "title": f"Event {index}", "local_date": DAY}
+                    for index in range(20)
+                ],
+                "response": "Planned.",
+            }
+        )
+    )
+    assert len(decision.event_operations) == 20

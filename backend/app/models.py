@@ -159,7 +159,15 @@ class DailyEvent(Base):
     """Persist an authoritative daily occurrence; deleted rows keep identity as tombstones."""
 
     __tablename__ = "daily_events"
-    __table_args__ = (Index("ix_daily_events_day", "account_id", "local_date"),)
+    __table_args__ = (
+        Index("ix_daily_events_day", "account_id", "local_date"),
+        UniqueConstraint(
+            "account_id",
+            "source_context_id",
+            "source_occurrence_key",
+            name="uq_daily_event_source_occurrence",
+        ),
+    )
 
     account_id: Mapped[UUID] = mapped_column(
         ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True
@@ -178,4 +186,6 @@ class DailyEvent(Base):
     achievement: Mapped[str | None] = mapped_column(String(16))
     reminder_lead_minutes: Mapped[int | None]
     source_context_id: Mapped[UUID | None]
+    source_occurrence_key: Mapped[str | None] = mapped_column(String(160))
+    overlap_authorized: Mapped[bool] = mapped_column(default=False, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

@@ -3,6 +3,7 @@ package com.hellobutler.app
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import okhttp3.MultipartBody
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -24,6 +25,7 @@ internal data class ContextValue(
     @SerialName("local_time") val localTime: String? = null,
     val weekdays: List<Int>? = null,
     @SerialName("exception_to") val exceptionTo: String? = null,
+    val suppressed: Boolean = false,
 )
 
 /** Carries the accepted revision, including deletion markers for synchronization. */
@@ -48,6 +50,7 @@ internal data class ContextChange(
 @Serializable
 internal data class ContextReceipt(
     val outcome: String,
+    @SerialName("operation_id") val operationId: String? = null,
     val record: ContextRecord? = null,
     val reason: String? = null,
 )
@@ -72,11 +75,76 @@ internal data class InteractionReceipt(
     val error: String? = null,
 )
 
+/** Accepted authoritative event row or tombstone. */
+@Serializable
+internal data class DailyEventRecord(
+    val id: String,
+    val revision: Int,
+    val lifecycle: String,
+    val title: String? = null,
+    val description: String? = null,
+    @SerialName("local_date") val localDate: String,
+    @SerialName("start_time") val startTime: String? = null,
+    @SerialName("end_time") val endTime: String? = null,
+    val precision: String? = null,
+    val flexibility: String? = null,
+    val classification: String? = null,
+    val achievement: String? = null,
+    @SerialName("reminder_lead_minutes") val reminderLeadMinutes: Int? = null,
+    @SerialName("source_context_id") val sourceContextId: String? = null,
+    @SerialName("source_occurrence_key") val sourceOccurrenceKey: String? = null,
+    @SerialName("overlap_authorized") val overlapAuthorized: Boolean = false,
+    @SerialName("updated_at") val updatedAt: String,
+)
+
+/** Reconciles one direct event operation using its durable operation identity. */
+@Serializable
+internal data class DailyEventReceipt(
+    @SerialName("operation_id") val operationId: String? = null,
+    val outcome: String,
+    val event: DailyEventRecord? = null,
+    val reason: String? = null,
+)
+
+/** A backend-derived upcoming occurrence that links back to its source context. */
+@Serializable
+internal data class UpcomingOccurrence(
+    val record: ContextRecord,
+    @SerialName("occurrence_date") val occurrenceDate: String,
+)
+
 /** Connects account-scoped synchronization to the existing authenticated transport. */
 internal interface ButlerDataApi {
     /** Refresh the accepted context snapshot and tombstones. */
     @GET("account/context")
     suspend fun context(@Header("Authorization") auth: String): List<ContextRecord>
+
+    /** Retrieve a complete accepted event snapshot, including tombstones, for reconciliation. */
+    @GET("account/events/snapshot")
+    suspend fun eventSnapshot(@Header("Authorization") auth: String): List<DailyEventRecord>
+
+    /** Retrieve one date for refresh diagnostics and explicit server validation. */
+    @GET("account/events")
+    suspend fun events(
+        @Header("Authorization") auth: String,
+        @Query("day") day: String,
+    ): List<DailyEventRecord>
+
+    /** Retrieve derived routine and commitment occurrences for a local-date range. */
+    @GET("account/context/upcoming")
+    suspend fun upcoming(
+        @Header("Authorization") auth: String,
+        @Query("day") day: String,
+        @Query("through") through: String,
+    ): List<UpcomingOccurrence>
+
+    /** Submit or replay one immutable event mutation. */
+    @PUT("account/events/mutations/{id}")
+    suspend fun mutateEvent(
+        @Header("Authorization") auth: String,
+        @Path("id") id: String,
+        @Body operation: JsonObject,
+    ): DailyEventReceipt
 
     /** Send or replay an immutable edit against its original revision. */
     @PUT("account/context/mutations/{id}")

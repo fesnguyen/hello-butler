@@ -41,7 +41,7 @@ class ContextProposal(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     change: ContextMutation
-    depends_on: list[int] = Field(default_factory=list, max_length=12)
+    depends_on: list[int] = Field(default_factory=list)
 
 
 class InteractionCapacityError(RuntimeError):
@@ -69,8 +69,8 @@ class ButlerDecision(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     transcript: Reply | None = None
-    proposals: list[ContextProposal | None] = Field(max_length=12)
-    event_operations: list[EventOperation | None] = Field(default_factory=list, max_length=12)
+    proposals: list[ContextProposal | None]
+    event_operations: list[EventOperation | None] = Field(default_factory=list)
     response: Reply = Field(description="Reply used when every proposed change succeeds.")
     independent_response: Reply | None = Field(
         default=None,
@@ -94,25 +94,23 @@ def parse_decision(arguments: str) -> ButlerDecision:
     raw = payload.get("proposals")
     if isinstance(raw, list):
         proposals = cast(list[object], raw)
-        if len(proposals) <= 12:
-            validated: list[ContextProposal | None] = []
-            for value in proposals:
-                try:
-                    validated.append(ContextProposal.model_validate(value))
-                except ValueError:
-                    validated.append(None)
-            payload["proposals"] = validated
+        validated: list[ContextProposal | None] = []
+        for value in proposals:
+            try:
+                validated.append(ContextProposal.model_validate(value))
+            except ValueError:
+                validated.append(None)
+        payload["proposals"] = validated
     raw_events = payload.get("event_operations")
     if isinstance(raw_events, list):
         operations = cast(list[object], raw_events)
-        if len(operations) <= 12:
-            parsed: list[object] = []
-            for value in operations:
-                try:
-                    parsed.append(EVENT_OPERATION.validate_python(value))
-                except ValidationError:
-                    parsed.append(None)
-            payload["event_operations"] = parsed
+        parsed: list[object] = []
+        for value in operations:
+            try:
+                parsed.append(EVENT_OPERATION.validate_python(value))
+            except ValidationError:
+                parsed.append(None)
+        payload["event_operations"] = parsed
     return ButlerDecision.model_validate(payload)
 
 

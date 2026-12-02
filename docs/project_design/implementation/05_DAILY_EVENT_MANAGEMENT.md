@@ -87,6 +87,16 @@ Approved decisions (product approval, 2026-12-01): event blocks appear immediate
 
 Upcoming includes future time-bound context and Ongoing context extending beyond today, evaluated in the user's local date. Context ending today still influences planning today. Upcoming is derived, and an entry such as a day-off period may influence planning without becoming a Daily Event.
 
+## API and synchronization contract
+
+The authenticated backend exposes `GET /account/events?day=YYYY-MM-DD` for one ordered date and `GET /account/events/snapshot` for the complete account projection, including tombstones. `GET /account/context/upcoming?day=...&through=...` returns derived `{record, occurrence_date}` values for applicable routines, commitments and temporary context; the inclusive range defaults to 30 days and is capped at 366 days. Upcoming is never copied into Daily Event storage.
+
+`PUT /account/events/mutations/{operation_id}` accepts one `create`, `update`, `cancel`, `delete` or `correct_achievement` operation. Existing-record operations name `event_id` and `expected_revision`; the backend assigns create IDs. Update `changes` contain only edited fields: omitted fields remain unchanged and explicit `null` clears nullable values. The idempotency fingerprint distinguishes those forms. Replaying the same operation ID and payload returns the original `EventResult`; a different payload under that identity is rejected. Accepted, conflict and business-invalid outcomes carry an optional record and stable reason, while malformed requests use HTTP validation errors. The complete request/response schema is defined by the backend Pydantic contracts and summarized in [development setup](../../DEVELOPMENT.md#daily-events-and-butler-task-fulfillment-backend).
+
+Reminders are off unless explicitly enabled or a lead is supplied. Enabling without a lead selects five minutes; leads below five are invalid, there is no maximum, and only exact starts are eligible. Configuration is persisted, but delivery is not part of this milestone. A source-derived create identifies an applicable account-owned routine, commitment or temporary context. Its source occurrence key is unique per context and defaults to the event's local date; manual events have no source. One-date Personal Context adjustments use existing `exception_to` semantics, leaving the baseline and unrelated dates intact; a suppressed one-date exception represents skipping that occurrence.
+
+Android stores accepted event records and immutable submitted operations in account-scoped Room rows. A request whose result is uncertain retains its operation ID and exact payload; subsequent edits become follow-up intent and are applied against the receipt's accepted revision. Snapshot reconciliation includes tombstones so a stale response cannot resurrect a deleted event. Daily Events and conversation projections are read from these shared local rows.
+
 ## Execution flows
 
 Direct edit or validated Butler decision → identify event/account with revision and intended occurrence scope → validate → persist accepted edit and durable pending sync if local → refresh Daily Events and event projections → reconcile changes to notification, alarms and audio → refresh affected personalized content if material. Conflict response keeps user intent for review and never silently applies an older revision.

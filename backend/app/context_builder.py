@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING, Literal, TypedDict
 
 from app.instructions.core import BUTLER_CORE
@@ -36,7 +36,6 @@ class ButlerContext:
     history: tuple[HistoryMessage, ...]
     clarification: str | None = None
     events: tuple[EventRecord, ...] = ()
-    event_window: tuple[date, date] | None = None
 
 
 @dataclass(frozen=True)
@@ -89,12 +88,6 @@ def build_interaction_context(
                 record.model_dump(mode="json") for record in context.additional_context
             ],
             "daily_events": {
-                "window": {
-                    "first_date": context.event_window[0].isoformat(),
-                    "last_date": context.event_window[1].isoformat(),
-                }
-                if context.event_window
-                else None,
                 "items": [event.model_dump(mode="json") for event in context.events],
             },
             "capabilities": AVAILABLE_CAPABILITIES,

@@ -20,8 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import AuthSession, resolve_bearer_account
 from app.logging_config import diagnostic_fields
-from app.models import Account, ContextMutationReceipt, DailyEvent
-from app.personal_context import lock_account
+from app.models import Account, ContextMutationReceipt, DailyEvent, PersonalContext
+from app.personal_context import ContextValue, lock_account
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,6 @@ Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
 MIN_REMINDER_LEAD = 5
 DEFAULT_REMINDER_LEAD = 5
-MAX_REMINDER_LEAD = 1440
 DAY_MINUTES = 24 * 60
 
 
@@ -41,8 +40,9 @@ class _Dependencies(BaseModel):
     """Name earlier operations that must be accepted before this one may apply."""
 
     model_config = ConfigDict(extra="forbid")
-    depends_on: list[int] = Field(default_factory=list, max_length=12)
-    depends_on_context: list[int] = Field(default_factory=list, max_length=12)
+    depends_on: list[int] = Field(default_factory=list)
+    depends_on_context: list[int] = Field(default_factory=list)
+    coordination_group: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None = None
 
 
 class EventFields(BaseModel):
@@ -58,7 +58,13 @@ class EventFields(BaseModel):
     precision: Precision | None = None
     flexibility: Flexibility = "flexible"
     classification: Classification = "achievable"
-    reminder_lead_minutes: int | None = Field(default=None, ge=0, le=MAX_REMINDER_LEAD)
+    reminder_enabled: bool = False
+    reminder_lead_minutes: int | None = Field(default=None, ge=0)
+    source_context_id: UUID | None = None
+    source_occurrence_key: (
+        Annotated[str, StringConstraints(min_length=1, max_length=160)] | None
+    ) = None
+    allow_overlap: bool = False
 
 
 class CreateEvent(_Dependencies, EventFields):
@@ -79,7 +85,9 @@ class EventChanges(BaseModel):
     duration_minutes: int | None = Field(default=None, ge=1, le=DAY_MINUTES)
     precision: Precision | None = None
     flexibility: Flexibility | None = None
-    reminder_lead_minutes: int | None = Field(default=None, ge=0, le=MAX_REMINDER_LEAD)
+    reminder_enabled: bool | None = None
+    reminder_lead_minutes: int | None = Field(default=None, ge=0)
+    allow_overlap: bool | None = None
 
 
 class UpdateEvent(_Dependencies):
@@ -89,6 +97,7 @@ class UpdateEvent(_Dependencies):
     event_id: UUID
     expected_revision: int = Field(ge=1)
     changes: EventChanges
+    authorize_fixed_change: bool = False
 
 
 class RemoveEvent(_Dependencies):
@@ -131,12 +140,16 @@ class EventRecord(BaseModel):
     achievement: Achievement | None
     reminder_lead_minutes: int | None
     source_context_id: UUID | None
+    source_occurrence_key: str | None = None
+    overlap_authorized: bool = False
+    updated_at: datetime
 
 
 class EventResult(BaseModel):
     """Report what one event operation achieved, with the current record when known."""
 
     outcome: Literal["accepted", "conflict", "invalid"]
+    operation_id: UUID | None = None
     event: EventRecord | None = None
     reason: str | None = None
 
@@ -166,12 +179,31 @@ def event_record(row: DailyEvent) -> EventRecord:
         achievement=row.achievement,  # pyright: ignore[reportArgumentType]
         reminder_lead_minutes=row.reminder_lead_minutes,
         source_context_id=row.source_context_id,
+        source_occurrence_key=row.source_occurrence_key,
+        overlap_authorized=row.overlap_authorized,
+        updated_at=row.updated_at,
     )
 
 
 def _minutes(value: clock) -> int:
     """Convert a local time of day to minutes for interval arithmetic."""
     return value.hour * 60 + value.minute
+
+
+def _overlaps(
+    first_start: clock,
+    first_end: clock | None,
+    second_start: clock,
+    second_end: clock | None,
+) -> bool:
+    """Treat an unknown-duration activity as a known start point, not an invented interval."""
+    if first_end is None:
+        if second_end is None:
+            return first_start == second_start
+        return second_start <= first_start < second_end
+    if second_end is None:
+        return first_start <= second_start < first_end
+    return first_start < second_end and second_start < first_end
 
 
 def resolve_end(start: clock | None, end: clock | None, duration: int | None) -> clock | None:
@@ -198,46 +230,83 @@ def normalize_timing(
     precision: Precision | None,
     explicit_precision: bool,
     reminder: int | None,
-) -> Precision:
+) -> Precision | None:
     """Check precision, reminder and timing consistency; return the precision to persist."""
     if start is None:
         if explicit_precision and precision in ("exact", "approximate"):
             raise EventRejected("start_required")
         if reminder is not None:
             raise EventRejected("reminder_requires_start")
-        return "unspecified"
-    if reminder is not None and not MIN_REMINDER_LEAD <= reminder <= MAX_REMINDER_LEAD:
+        return precision if explicit_precision else "unspecified"
+    if reminder is not None and reminder < MIN_REMINDER_LEAD:
         raise EventRejected("reminder_lead_out_of_range")
-    return precision if precision in ("exact", "approximate") else "exact"
+    if precision in ("exact", "approximate", "unspecified"):
+        resolved_precision = precision
+    elif explicit_precision:
+        resolved_precision = None
+    else:
+        resolved_precision = "exact"
+    if reminder is not None and resolved_precision != "exact":
+        raise EventRejected("reminder_requires_exact_start")
+    return resolved_precision
 
 
-async def _overlapping_fixed_or_placed(
+async def _overlapping_timed_event(
     session: AsyncSession,
     account_id: UUID,
     event_id: UUID | None,
     local_date: date,
     start: clock,
-    end: clock,
-    flexibility: Flexibility,
+    end: clock | None,
+    overlap_authorized: bool,
 ) -> bool:
-    """Detect overlap with fixed commitments; a fixed placement avoids every other timed event."""
+    """Reject provable schedule conflicts without guessing an unknown activity's end."""
     rows = await session.scalars(
         select(DailyEvent).where(
             DailyEvent.account_id == account_id,
             DailyEvent.local_date == local_date,
             DailyEvent.lifecycle == "active",
             DailyEvent.start_time.is_not(None),
-            DailyEvent.end_time.is_not(None),
         )
     )
     for other in rows:
-        if other.id == event_id or other.start_time is None or other.end_time is None:
+        if other.id == event_id or other.start_time is None:
             continue
-        if not (start < other.end_time and other.start_time < end):
+        overlaps = _overlaps(start, end, other.start_time, other.end_time)
+        if not overlaps:
             continue
-        if flexibility == "fixed" or other.flexibility == "fixed":
+        if not (overlap_authorized or other.overlap_authorized):
             return True
     return False
+
+
+async def _validate_source_occurrence(
+    session: AsyncSession, account_id: UUID, op: CreateEvent
+) -> str | None:
+    """Verify an event's optional source and stable per-date occurrence identity."""
+    if op.source_context_id is None:
+        if op.source_occurrence_key is not None:
+            raise EventRejected("source_context_required")
+        return None
+    context = await session.get(PersonalContext, (account_id, op.source_context_id))
+    if context is None or context.deleted:
+        raise EventRejected("source_context_not_found")
+    value = context.value
+    if value.get("category") not in {"routine", "commitment", "temporary"}:
+        raise EventRejected("source_context_not_activity")
+    if not ContextValue.model_validate(value).applies_on(op.local_date):
+        raise EventRejected("source_context_not_applicable")
+    key = op.source_occurrence_key or op.local_date.isoformat()
+    existing = await session.scalar(
+        select(DailyEvent.id).where(
+            DailyEvent.account_id == account_id,
+            DailyEvent.source_context_id == op.source_context_id,
+            DailyEvent.source_occurrence_key == key,
+        )
+    )
+    if existing is not None:
+        raise EventRejected("source_occurrence_exists")
+    return key
 
 
 async def _owned_row(session: AsyncSession, account_id: UUID, event_id: UUID) -> DailyEvent | None:
@@ -245,20 +314,42 @@ async def _owned_row(session: AsyncSession, account_id: UUID, event_id: UUID) ->
     return await session.get(DailyEvent, (account_id, event_id))
 
 
-async def _create(session: AsyncSession, account_id: UUID, op: CreateEvent) -> EventResult:
+async def _create(
+    session: AsyncSession,
+    account_id: UUID,
+    op: CreateEvent,
+    *,
+    check_conflicts: bool = True,
+) -> EventResult:
     """Validate and insert a new occurrence with a server-assigned identity."""
     end = resolve_end(op.start_time, op.end_time, op.duration_minutes)
+    if "reminder_enabled" in op.model_fields_set and not op.reminder_enabled:
+        if op.reminder_lead_minutes is not None:
+            raise EventRejected("reminder_disabled_has_lead")
+        lead = None
+    else:
+        enabled = op.reminder_enabled or op.reminder_lead_minutes is not None
+        lead = (
+            op.reminder_lead_minutes
+            if op.reminder_lead_minutes is not None
+            else (DEFAULT_REMINDER_LEAD if enabled else None)
+        )
+    source_key = await _validate_source_occurrence(session, account_id, op)
     precision = normalize_timing(
-        op.start_time, end, op.precision, op.precision is not None, op.reminder_lead_minutes
+        op.start_time,
+        end,
+        op.precision,
+        "precision" in op.model_fields_set,
+        lead,
     )
     if (
-        op.start_time is not None
-        and end is not None
-        and await _overlapping_fixed_or_placed(
-            session, account_id, None, op.local_date, op.start_time, end, op.flexibility
+        check_conflicts
+        and op.start_time is not None
+        and await _overlapping_timed_event(
+            session, account_id, None, op.local_date, op.start_time, end, op.allow_overlap
         )
     ):
-        raise EventRejected("fixed_commitment_conflict")
+        raise EventRejected("schedule_conflict")
     row = DailyEvent(
         account_id=account_id,
         id=uuid4(),
@@ -273,8 +364,10 @@ async def _create(session: AsyncSession, account_id: UUID, op: CreateEvent) -> E
         flexibility=op.flexibility,
         classification=op.classification,
         achievement="unknown" if op.classification == "achievable" else None,
-        reminder_lead_minutes=op.reminder_lead_minutes,
-        source_context_id=None,
+        reminder_lead_minutes=lead,
+        source_context_id=op.source_context_id,
+        source_occurrence_key=source_key,
+        overlap_authorized=op.allow_overlap,
         updated_at=datetime.now(UTC),
     )
     session.add(row)
@@ -299,7 +392,13 @@ def _merged_end(row: DailyEvent, changes: EventChanges, start: clock | None) -> 
     return row.end_time
 
 
-async def _update(session: AsyncSession, row: DailyEvent, op: UpdateEvent) -> EventResult:
+async def _update(
+    session: AsyncSession,
+    row: DailyEvent,
+    op: UpdateEvent,
+    *,
+    check_conflicts: bool = True,
+) -> EventResult:
     """Apply a revision-checked change, preserving identity, achievement and unchanged fields."""
     changes = op.changes
     fields = changes.model_fields_set
@@ -309,13 +408,29 @@ async def _update(session: AsyncSession, row: DailyEvent, op: UpdateEvent) -> Ev
         raise EventRejected("date_required")
     if "flexibility" in fields and changes.flexibility is None:
         raise EventRejected("flexibility_required")
+    if "allow_overlap" in fields and changes.allow_overlap is None:
+        raise EventRejected("invalid_allow_overlap")
     start = changes.start_time if "start_time" in fields else row.start_time
     end = _merged_end(row, changes, start)
-    lead = (
-        changes.reminder_lead_minutes
-        if "reminder_lead_minutes" in fields
-        else row.reminder_lead_minutes
-    )
+    if "reminder_enabled" in fields and changes.reminder_enabled is None:
+        raise EventRejected("invalid_reminder_enabled")
+    if (
+        "reminder_enabled" in fields
+        and changes.reminder_enabled is False
+        and "reminder_lead_minutes" in fields
+        and changes.reminder_lead_minutes is not None
+    ):
+        raise EventRejected("reminder_disabled_has_lead")
+    lead = row.reminder_lead_minutes
+    if "reminder_enabled" in fields:
+        if changes.reminder_enabled:
+            lead = row.reminder_lead_minutes or DEFAULT_REMINDER_LEAD
+        else:
+            lead = None
+    if "reminder_lead_minutes" in fields:
+        lead = changes.reminder_lead_minutes
+        if lead is None and "reminder_enabled" in fields and changes.reminder_enabled:
+            lead = DEFAULT_REMINDER_LEAD
     explicit = "precision" in fields
     precision = normalize_timing(
         start,
@@ -324,30 +439,37 @@ async def _update(session: AsyncSession, row: DailyEvent, op: UpdateEvent) -> Ev
         explicit,
         lead,
     )
-    if lead is not None and not MIN_REMINDER_LEAD <= lead <= MAX_REMINDER_LEAD:
+    if lead is not None and lead < MIN_REMINDER_LEAD:
         raise EventRejected("reminder_lead_out_of_range")
     # Cleared required fields were rejected above, so a set value is never None here.
     local_date = changes.local_date if changes.local_date is not None else row.local_date
     flexibility = changes.flexibility or row.flexibility
+    overlap_authorized = (
+        changes.allow_overlap
+        if "allow_overlap" in fields and changes.allow_overlap is not None
+        else row.overlap_authorized
+    )
     timing_changed = any(
         name in fields
         for name in ("start_time", "end_time", "duration_minutes", "local_date", "flexibility")
     )
+    if timing_changed and row.flexibility == "fixed" and not op.authorize_fixed_change:
+        raise EventRejected("fixed_commitment_protected")
     if (
-        timing_changed
+        check_conflicts
+        and timing_changed
         and start is not None
-        and end is not None
-        and await _overlapping_fixed_or_placed(
+        and await _overlapping_timed_event(
             session,
             row.account_id,
             row.id,
             local_date,
             start,
             end,
-            flexibility,  # pyright: ignore[reportArgumentType]
+            overlap_authorized,
         )
     ):
-        raise EventRejected("fixed_commitment_conflict")
+        raise EventRejected("schedule_conflict")
     if "title" in fields:
         row.title = changes.title
     if "description" in fields:
@@ -358,11 +480,16 @@ async def _update(session: AsyncSession, row: DailyEvent, op: UpdateEvent) -> Ev
     row.precision = precision
     row.flexibility = flexibility
     row.reminder_lead_minutes = lead
+    row.overlap_authorized = overlap_authorized
     return EventResult(outcome="accepted", event=event_record(row))
 
 
 async def _apply_existing(
-    session: AsyncSession, account_id: UUID, op: UpdateEvent | RemoveEvent | CorrectAchievement
+    session: AsyncSession,
+    account_id: UUID,
+    op: UpdateEvent | RemoveEvent | CorrectAchievement,
+    *,
+    check_conflicts: bool = True,
 ) -> EventResult:
     """Apply an operation to an existing occurrence after ownership and revision checks."""
     row = await _owned_row(session, account_id, op.event_id)
@@ -377,16 +504,16 @@ async def _apply_existing(
         row.revision += 1
         row.updated_at = datetime.now(UTC)
         return EventResult(outcome="accepted", event=event_record(row))
-    if row.lifecycle != "active":
-        return EventResult(outcome="invalid", reason="event_not_active")
-    if isinstance(op, RemoveEvent):
-        row.lifecycle = "cancelled"
-    elif isinstance(op, CorrectAchievement):
+    if isinstance(op, CorrectAchievement):
         if row.classification != "achievable":
             return EventResult(outcome="invalid", event=event_record(row), reason="not_achievable")
         row.achievement = op.achievement
+    elif row.lifecycle != "active":
+        return EventResult(outcome="invalid", event=event_record(row), reason="event_not_active")
+    elif isinstance(op, RemoveEvent):
+        row.lifecycle = "cancelled"
     else:
-        result = await _update(session, row, op)
+        result = await _update(session, row, op, check_conflicts=check_conflicts)
         if result.outcome != "accepted":
             return result
     row.revision += 1
@@ -400,35 +527,92 @@ async def apply_event_operation(
     op: EventOperation,
     *,
     source: Literal["direct", "butler"],
+    defer_conflicts: bool = False,
+    observed_event_revisions: dict[UUID, int] | None = None,
+    observed_context_revisions: dict[UUID, int] | None = None,
 ) -> EventResult:
     """Apply one operation within the caller's transaction and report its actual outcome."""
     # 1. Dispatch to the shared rules; rejected input leaves every record unchanged.
     started = time.perf_counter()
     try:
-        if isinstance(op, CreateEvent):
-            result = await _create(session, account_id, op)
+        if isinstance(op, UpdateEvent | RemoveEvent | CorrectAchievement):
+            observed_revision = (
+                observed_event_revisions.get(op.event_id)
+                if observed_event_revisions is not None
+                else op.expected_revision
+            )
+            if observed_revision is None:
+                result = EventResult(outcome="invalid", reason="unobserved_target")
+            elif observed_revision != op.expected_revision:
+                row = await _owned_row(session, account_id, op.event_id)
+                result = EventResult(
+                    outcome="conflict",
+                    event=event_record(row) if row else None,
+                    reason="revision_mismatch",
+                )
+            else:
+                result = await _apply_existing(
+                    session, account_id, op, check_conflicts=not defer_conflicts
+                )
+        elif (
+            op.source_context_id is not None
+            and observed_context_revisions is not None
+            and (op.source_context_id not in observed_context_revisions)
+        ):
+            result = EventResult(outcome="invalid", reason="unobserved_source_context")
         else:
-            result = await _apply_existing(session, account_id, op)
+            result = await _create(session, account_id, op, check_conflicts=not defer_conflicts)
     except EventRejected as rejection:
         result = EventResult(outcome="invalid", reason=rejection.reason)
     # 2. Record the outcome by stable codes only; titles and descriptions are never logged.
     event_id = getattr(op, "event_id", None) or (result.event.id if result.event else None)
-    logger.info(
-        "%s",
-        diagnostic_fields(
-            component="daily_events",
-            phase="mutation",
-            operation=op.operation,
-            source=source,
-            event_id=event_id,
-            expected_revision=getattr(op, "expected_revision", None),
-            revision=result.event.revision if result.event else None,
-            outcome=result.outcome,
-            reason=result.reason,
-            duration_ms=round((time.perf_counter() - started) * 1000, 1),
-        ),
-    )
+    if not defer_conflicts:
+        logger.info(
+            "%s",
+            diagnostic_fields(
+                component="daily_events",
+                phase="mutation",
+                operation=op.operation,
+                source=source,
+                event_id=event_id,
+                expected_revision=getattr(op, "expected_revision", None),
+                revision=result.event.revision if result.event else None,
+                outcome=result.outcome,
+                reason=result.reason,
+                duration_ms=round((time.perf_counter() - started) * 1000, 1),
+            ),
+        )
     return result
+
+
+async def schedule_is_valid(session: AsyncSession, account_id: UUID, dates: set[date]) -> bool:
+    """Validate all known intervals on affected dates against the proposed final schedule."""
+    for day in dates:
+        rows = list(
+            await session.scalars(
+                select(DailyEvent).where(
+                    DailyEvent.account_id == account_id,
+                    DailyEvent.local_date == day,
+                    DailyEvent.lifecycle == "active",
+                    DailyEvent.start_time.is_not(None),
+                )
+            )
+        )
+        for index, first in enumerate(rows):
+            if first.start_time is None:
+                continue
+            for second in rows[index + 1 :]:
+                if second.start_time is None:
+                    continue
+                overlaps = _overlaps(
+                    first.start_time,
+                    first.end_time,
+                    second.start_time,
+                    second.end_time,
+                )
+                if overlaps and not (first.overlap_authorized or second.overlap_authorized):
+                    return False
+    return True
 
 
 async def events_on(session: AsyncSession, account_id: UUID, day: date) -> list[EventRecord]:
@@ -468,6 +652,16 @@ async def events_window(
     return [event_record(row) for row in rows]
 
 
+async def events_snapshot(session: AsyncSession, account_id: UUID) -> list[EventRecord]:
+    """Return all accepted rows, including tombstones, for current-scale device reconciliation."""
+    rows = await session.scalars(
+        select(DailyEvent)
+        .where(DailyEvent.account_id == account_id)
+        .order_by(DailyEvent.local_date, DailyEvent.start_time, DailyEvent.id)
+    )
+    return [event_record(row) for row in rows]
+
+
 router = APIRouter(prefix="/account/events", tags=["daily-events"])
 CurrentAccount = Annotated[Account, Depends(resolve_bearer_account)]
 
@@ -481,11 +675,13 @@ async def mutate_event(
 ) -> EventResult:
     """Apply one direct event operation once, replaying its stored outcome on retry."""
     # 1. Direct edits have no Butler prerequisites; reject them rather than ignore them.
-    if operation.depends_on or operation.depends_on_context:
+    if operation.depends_on or operation.depends_on_context or operation.coordination_group:
         raise HTTPException(422, "Direct event edits do not take prerequisites")
     # 2. Replay an identical operation with its original outcome; reject a reused ID.
     await lock_account(session, account.id)
-    digest = hashlib.sha256(b"event:" + operation.model_dump_json().encode()).hexdigest()
+    digest = hashlib.sha256(
+        b"event:" + operation.model_dump_json(exclude_unset=True).encode()
+    ).hexdigest()
     receipt = await session.get(ContextMutationReceipt, (account.id, operation_id))
     if receipt:
         if receipt.digest != digest:
@@ -493,6 +689,7 @@ async def mutate_event(
         return EventResult.model_validate(receipt.result)
     # 3. Apply once and store the actual outcome in the same transaction as the record change.
     result = await apply_event_operation(session, account.id, operation, source="direct")
+    result.operation_id = operation_id
     session.add(
         ContextMutationReceipt(
             account_id=account.id,
@@ -511,3 +708,9 @@ async def list_events(
 ) -> list[EventRecord]:
     """Return one local day's visible events in timeline order."""
     return await events_on(session, account.id, day)
+
+
+@router.get("/snapshot")
+async def list_event_snapshot(account: CurrentAccount, session: AuthSession) -> list[EventRecord]:
+    """Return accepted records and deletion markers for durable client reconciliation."""
+    return await events_snapshot(session, account.id)

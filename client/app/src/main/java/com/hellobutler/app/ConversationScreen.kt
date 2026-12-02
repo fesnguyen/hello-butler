@@ -75,6 +75,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -86,6 +88,7 @@ internal fun ConversationScreen(
     repository: ButlerRepository,
     active: AppState.Active,
     onSettings: () -> Unit,
+    onDailyEvents: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
@@ -102,6 +105,7 @@ internal fun ConversationScreen(
     val account = active.profile.id
     val messages by remember(account) { repository.messages(account) }.collectAsState(emptyList())
     val requests by remember(account) { repository.interactions(account) }.collectAsState(emptyList())
+    val eventBlocks by remember(account) { repository.eventTimeline(account) }.collectAsState(emptyList())
     val connected by repository.onlineState.collectAsState()
     val offline = active.offline || !connected
     val blocked = offline && requests.any { it.status in unresolvedInteractionStates }
@@ -197,12 +201,20 @@ internal fun ConversationScreen(
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("Hello Butler", fontFamily = FontFamily.Serif, fontSize = 26.sp, color = Ink)
-            IconButton(onClick = onSettings, enabled = !sending) { Icon(Icons.Filled.Settings, "Settings", tint = Forest) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onDailyEvents, enabled = !sending) { Text("Daily Events") }
+                IconButton(onClick = onSettings, enabled = !sending) {
+                    Icon(Icons.Filled.Settings, "Settings", tint = Forest)
+                }
+            }
         }
         HorizontalDivider()
         Timeline(
-            messages, requests, offline, Modifier.weight(1f),
+            messages, requests, eventBlocks, offline, Modifier.weight(1f),
             onAction = { id, retry -> scope.launch { repository.requestAction(active, id, retry) } },
+            onAchievement = { event, value ->
+                scope.launch { repository.correctAchievement(active, event, value) }
+            },
             loadOlder = { id -> repository.loadHistory(active, id) },
         )
         HorizontalDivider()
@@ -315,13 +327,23 @@ private fun TalkControl(
 }
 
 /** Render durable entries and attach status to their original request, with an overlay timestamp. */
+private data class TimelineEntry(
+    val id: String,
+    val timestamp: Long,
+    val message: LocalMessage? = null,
+    val event: LocalDailyEvent? = null,
+    val tieBreaker: String = id,
+)
+
 @Composable
 private fun Timeline(
     messages: List<LocalMessage>,
     requests: List<LocalInteraction>,
+    events: List<LocalDailyEvent>,
     offline: Boolean,
     modifier: Modifier,
     onAction: (String, Boolean) -> Unit,
+    onAchievement: (LocalDailyEvent, String) -> Unit,
     loadOlder: suspend (String) -> Boolean,
 ) {
     val requestById = requests.associateBy { it.id }
@@ -329,8 +351,17 @@ private fun Timeline(
     val untranscribed = requests.filter {
         it.id !in userIds && (it.status in unresolvedInteractionStates || it.status == "failed")
     }.map { LocalMessage(it.account, it.id, it.id, "user", "", it.timestamp) }
-    val timeline = (messages + untranscribed).sortedWith(
-        compareByDescending<LocalMessage> { it.timestamp }.thenByDescending { it.id },
+    val timeline = ((messages + untranscribed).map {
+        TimelineEntry(it.id, it.timestamp, message = it)
+    } + events.map {
+        TimelineEntry(
+            "event-${it.localId}",
+            eventTimelineTime(it),
+            event = it,
+            tieBreaker = it.serverId ?: it.localId,
+        )
+    }).sortedWith(
+        compareByDescending<TimelineEntry> { it.timestamp }.thenByDescending { it.tieBreaker },
     )
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -341,7 +372,7 @@ private fun Timeline(
     var more by remember { mutableStateOf(true) }
     var loading by remember { mutableStateOf(false) }
     var historyError by remember { mutableStateOf(false) }
-    val selectedMessage = timeline.firstOrNull { it.id == selected }
+    val selectedEntry = timeline.firstOrNull { it.id == selected }
     val selectionVisible = list.layoutInfo.visibleItemsInfo.any { it.key == selected }
     val tail = timeline.firstOrNull()?.id
     var previousTail by remember { mutableStateOf<String?>(null) }
@@ -355,43 +386,102 @@ private fun Timeline(
     Box(modifier.fillMaxWidth().clipToBounds().onGloballyPositioned { top = it.positionInRoot().y.roundToInt() }) {
         if (timeline.isEmpty()) Text("How can I help? Choose Talk or Text.", Modifier.align(Alignment.Center))
         LazyColumn(Modifier.fillMaxSize(), state = list, reverseLayout = true) {
-            items(timeline, key = { it.id }) { entry ->
-                val request = requestById[entry.requestId].takeIf { entry.author == "user" }
-                val status = when (request?.status) {
-                    "failed" -> request.error ?: "Could not process this interaction."
-                    "pending", "accepted", "processing", "retry" ->
-                        if (offline) "Waiting for connection" else "Processing…"
-                    "cancelling" -> "Cancelling…"
-                    else -> null
-                }
-                val sender = if (entry.author == "user") "You" else "Butler"
-                val alignment = if (entry.author == "user") Alignment.End else Alignment.Start
-                var bubbleY by remember { mutableStateOf(0f) }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalAlignment = alignment) {
-                    Surface(
-                        color = if (entry.author == "user") Forest.copy(alpha = 0.12f) else Color.White,
-                        shape = androidx.compose.material3.MaterialTheme.shapes.medium,
-                        modifier = Modifier.widthIn(max = 480.dp)
-                            .onGloballyPositioned {
-                                bubbleY = it.positionInRoot().y
-                                if (entry.id == selected) selectedY = bubbleY
-                            }
-                            .clickable {
-                                selected = if (selected == entry.id) null else entry.id
-                                selectedY = bubbleY
-                            }
-                            .semantics {
-                                contentDescription = "$sender, ${timestamp(entry.timestamp)}"
-                                if (status != null) stateDescription = status
-                            },
+            items(timeline, key = { it.id }) { timelineEntry ->
+                val event = timelineEntry.event
+                if (event != null) {
+                    val title = event.title.orEmpty()
+                    val eventTime = event.startTime?.let { start ->
+                        "${if (event.precision == "approximate") "~" else ""}$start" +
+                            event.endTime?.let { "–$it" }.orEmpty()
+                    } ?: "Anytime"
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.Start,
                     ) {
-                        Column(Modifier.padding(10.dp)) {
-                            if (entry.text.isNotEmpty()) Text(entry.text)
-                            status?.let { Text(it, color = if (request?.status == "failed") Error else Forest) }
-                            if (request?.status == "failed" && request.id == requests.lastOrNull()?.id) {
-                                TextButton(onClick = { onAction(request.id, true) }) { Text("Retry") }
-                            } else if (request != null && request.status in unresolvedInteractionStates && request.status != "cancelling") {
-                                TextButton(onClick = { onAction(request.id, false) }) { Text("Cancel") }
+                        Surface(
+                            color = Color.White,
+                            shape = androidx.compose.material3.MaterialTheme.shapes.medium,
+                            modifier = Modifier.widthIn(max = 480.dp)
+                                .onGloballyPositioned {
+                                    if (selected == timelineEntry.id) selectedY = it.positionInRoot().y
+                                }
+                                .clickable {
+                                    selected = if (selected == timelineEntry.id) null else timelineEntry.id
+                                }.semantics {
+                                contentDescription = "Daily event, $title, $eventTime, ${event.localDate}"
+                                stateDescription = when {
+                                    event.lifecycle == "cancelled" -> "Cancelled"
+                                    event.operationId != null -> "Pending sync"
+                                    else -> event.achievement ?: "Unknown achievement"
+                                }
+                            },
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                Text(event.localDate, color = Forest)
+                                Text("$eventTime · $title")
+                                event.description?.takeIf { it.isNotBlank() }?.let { Text(it) }
+                                if (event.lifecycle == "cancelled") Text("Cancelled", color = Amber)
+                                event.problem?.let { Text("Needs review · $it", color = Error) }
+                                if (event.classification == "achievable") {
+                                    Text("Achievement · ${event.achievement ?: "unknown"}")
+                                    Row {
+                                        TextButton(onClick = { onAchievement(event, "completed") }) {
+                                            Text("Completed")
+                                        }
+                                        TextButton(onClick = { onAchievement(event, "not_completed") }) {
+                                            Text("Not completed")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val entry = checkNotNull(timelineEntry.message)
+                    val request = requestById[entry.requestId].takeIf { entry.author == "user" }
+                    val status = when (request?.status) {
+                        "failed" -> request.error ?: "Could not process this interaction."
+                        "pending", "accepted", "processing", "retry" ->
+                            if (offline) "Waiting for connection" else "Processing…"
+                        "cancelling" -> "Cancelling…"
+                        else -> null
+                    }
+                    val sender = if (entry.author == "user") "You" else "Butler"
+                    val alignment = if (entry.author == "user") Alignment.End else Alignment.Start
+                    var bubbleY by remember { mutableStateOf(0f) }
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalAlignment = alignment,
+                    ) {
+                        Surface(
+                            color = if (entry.author == "user") Forest.copy(alpha = 0.12f) else Color.White,
+                            shape = androidx.compose.material3.MaterialTheme.shapes.medium,
+                            modifier = Modifier.widthIn(max = 480.dp)
+                                .onGloballyPositioned {
+                                    bubbleY = it.positionInRoot().y
+                                    if (entry.id == selected) selectedY = bubbleY
+                                }
+                                .clickable {
+                                    selected = if (selected == entry.id) null else entry.id
+                                    selectedY = bubbleY
+                                }
+                                .semantics {
+                                    contentDescription = "$sender, ${timestamp(entry.timestamp)}"
+                                    if (status != null) stateDescription = status
+                                },
+                        ) {
+                            Column(Modifier.padding(10.dp)) {
+                                if (entry.text.isNotEmpty()) Text(entry.text)
+                                status?.let { Text(it, color = if (request?.status == "failed") Error else Forest) }
+                                if (request?.status == "failed" && request.id == requests.lastOrNull()?.id) {
+                                    TextButton(onClick = { onAction(request.id, true) }) { Text("Retry") }
+                                } else if (
+                                    request != null &&
+                                    request.status in unresolvedInteractionStates &&
+                                    request.status != "cancelling"
+                                ) {
+                                    TextButton(onClick = { onAction(request.id, false) }) { Text("Cancel") }
+                                }
                             }
                         }
                     }
@@ -423,16 +513,18 @@ private fun Timeline(
                 Text("Latest")
             }
         }
-        if (selectedMessage != null && selectionVisible) {
+        if (selectedEntry != null && selectionVisible) {
             val offset = selectedY?.roundToInt()?.minus(top + timeHeight) ?: 0
             Surface(
                 color = Forest,
                 shape = androidx.compose.material3.MaterialTheme.shapes.small,
-                modifier = Modifier.align(if (selectedMessage.author == "user") Alignment.TopEnd else Alignment.TopStart)
+                modifier = Modifier.align(
+                    if (selectedEntry.message?.author == "user") Alignment.TopEnd else Alignment.TopStart,
+                )
                     .offset { IntOffset(0, offset.coerceAtLeast(0)) }
                     .padding(horizontal = 14.dp).onSizeChanged { timeHeight = it.height },
             ) {
-                Text(timestamp(selectedMessage.timestamp), Modifier.padding(4.dp), color = Color.White)
+                Text(timestamp(selectedEntry.timestamp), Modifier.padding(4.dp), color = Color.White)
             }
         }
     }
@@ -442,3 +534,11 @@ private fun Timeline(
 private fun timestamp(value: Long): String =
     DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
         .format(Instant.ofEpochMilli(value).atZone(ZoneId.systemDefault()))
+
+/** Place event projections by their scheduled local date and time, with Anytime last that day. */
+private fun eventTimelineTime(event: LocalDailyEvent): Long {
+    val day = runCatching { LocalDate.parse(event.localDate) }.getOrElse { return event.updatedAt }
+    val time = event.startTime?.let { runCatching { LocalTime.parse(it) }.getOrNull() }
+        ?: LocalTime.MAX
+    return day.atTime(time).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+}

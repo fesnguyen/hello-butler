@@ -1,6 +1,6 @@
 """Verify request replay, temporal context, and revision checks against PostgreSQL."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from test_auth import bearer, register
@@ -126,6 +126,11 @@ async def test_one_decision_keeps_independent_changes_when_a_revision_goes_stale
         "invalid",
         "invalid",
     ]
+    assert all(outcome["kind"] == "context" for outcome in result["outcomes"])
+    operation_ids = [UUID(outcome["operation_id"]) for outcome in result["outcomes"]]
+    assert len(set(operation_ids)) == len(result["outcomes"])
+    replay = (await client.get(request_path, headers=headers)).json()
+    assert replay["outcomes"] == result["outcomes"]
     reply = result["messages"][-1]["text"]
     assert "Monday comes before Friday." in reply
     assert "I saved all the changes" not in reply

@@ -83,27 +83,81 @@ Butler Processing passes all non-deleted Personal Context to the Context Builder
 
 ## Daily Events and Butler task fulfillment (backend)
 
-Alembic revision `20261201_0005` adds `daily_events` only; existing account, context and conversation rows are untouched. Migrate with `uv run --env-file ../.env.dev alembic upgrade head`.
+Alembic revision `20261201_0005` adds `daily_events`; revision `20261202_0006` adds the source occurrence key and overlap authorization. Both migrations are additive; existing account, context and conversation rows are untouched. Migrate with `uv run --env-file ../.env.dev alembic upgrade head`.
 
 | Endpoint | Use |
 | --- | --- |
-| `PUT /account/events/mutations/{operation_id}` | Apply one event operation: `create`, `update` (changes only), `cancel`, `delete`, or `correct_achievement`. Each carries an `expected_revision` except `create`. Replaying the same ID and body returns the stored outcome; reusing an ID for different input returns 409. Direct edits take no prerequisites. |
+| `PUT /account/events/mutations/{operation_id}` | Apply one event operation: `create`, `update` (with a `changes` object), `cancel`, `delete`, or `correct_achievement`. Existing-record operations carry `event_id` and `expected_revision`; create receives its ID from the server. An update omits unchanged fields and uses explicit `null` to clear optional values. The idempotency fingerprint preserves that distinction. Replaying the same ID and body returns the original `EventResult` (`operation_id`, `outcome`, optional `event` and stable `reason`); reusing an ID for different input returns 409. Direct edits cannot use prerequisites or coordination groups. |
 | `GET /account/events?day=YYYY-MM-DD` | Timeline for one local date: timed events by start then ID, then Anytime events by title then ID. Cancelled events are included; deleted tombstones are not. |
-| `GET /account/context/upcoming?day=YYYY-MM-DD` | Personal Context commitments that are ongoing or end on or after the date. Derived on read; nothing is copied into a table. |
+| `GET /account/events/snapshot` | Complete account event snapshot, including deleted tombstones and `updated_at`, for device reconciliation. |
+| `GET /account/context/upcoming?day=YYYY-MM-DD&through=YYYY-MM-DD` | Derived occurrences for applicable routine, commitment and temporary context records. `through` is inclusive, defaults to 30 days after `day`, and cannot be more than 366 days after it. Each response is `{record, occurrence_date}`; no duplicate Upcoming collection is stored. |
+
+Example create request:
+
+~~~json
+{
+  "operation": "create",
+  "title": "Gym",
+  "local_date": "2026-12-02",
+  "start_time": "17:30:00",
+  "duration_minutes": 60,
+  "reminder_enabled": true
+}
+~~~
+
+Example update request clearing the description while leaving all other fields unchanged:
+
+~~~json
+{
+  "operation": "update",
+  "event_id": "server-assigned-uuid",
+  "expected_revision": 1,
+  "changes": {"description": null}
+}
+~~~
+
+Successful and business-rejected mutations return the same typed shape:
+
+~~~json
+{
+  "operation_id": "client-operation-uuid",
+  "outcome": "accepted",
+  "event": {
+    "id": "server-assigned-uuid",
+    "revision": 1,
+    "lifecycle": "active",
+    "title": "Gym",
+    "local_date": "2026-12-02",
+    "start_time": "17:30:00",
+    "end_time": "18:30:00",
+    "precision": "exact",
+    "flexibility": "flexible",
+    "classification": "achievable",
+    "achievement": "unknown",
+    "reminder_lead_minutes": 5,
+    "source_context_id": null,
+    "source_occurrence_key": null,
+    "overlap_authorized": false,
+    "updated_at": "2026-12-02T03:00:00Z"
+  },
+  "reason": null
+}
+~~~
 
 Rules enforced by `app/daily_events.py`, shared by direct edits and Butler proposals:
 
 - Timing: an end or a duration needs a start; not both; the end must be after the start on the same day. Cross-midnight schedules are rejected.
 - Duration is kept on reschedule. Clearing an end or duration never invents a replacement.
-- Reminders: `reminder_lead_minutes` is null (no reminder) or 5 to 1440 minutes, and requires a start. Zero is rejected. Reminders are stored only; delivery is not implemented.
-- Fixed commitments: a timed event overlapping an active fixed event on the same date is rejected. A fixed event also cannot overlap any other active timed event. Events without both start and end do not occupy time.
+- Reminders are opt-in. `reminder_enabled=true` without a lead defaults to 5 minutes; supplying a lead also opts in. Disabling clears the lead. Leads below 5 minutes are rejected; there is no product maximum. A reminder requires an exact usable start. Reminder settings are stored only; delivery is not implemented.
+- Timed events are checked against active events on the same date. Known intervals use interval overlap; when an end is unknown, equal starts conflict, without inventing an end. Intentional overlap requires explicit `allow_overlap` authorization on one of the overlapping events. A fixed event's timing/date/flexibility cannot change unless the update sets top-level `authorize_fixed_change=true`.
 - Achievement: achievable events start `unknown`. Only `correct_achievement` changes it, and only for achievable events. Classification cannot change after creation.
 - Revisions: any update, cancellation, deletion or correction must name the current revision. A mismatch returns `conflict` with the current record and changes nothing.
-- Tombstones: deleting clears content and keeps the ID and revision. Later edits return `not_found`.
+- Tombstones: deletion clears event content, increments revision and retains identity in the snapshot. Later edits return `not_found`; clients must not interpret an absent event from a date query as deletion.
+- Source occurrences: manually created events have no source context. A derived create must reference an account-owned, applicable routine/commitment/temporary context; its occurrence key defaults to the local date and is unique per source context. Context occurrence exceptions use the existing `exception_to`/single-date semantics; `suppressed=true` on an exception skips that one occurrence without changing its baseline.
 
-Butler: the structured decision gains `event_operations` beside `proposals`. Each operation may set `depends_on` (earlier event operations) and `depends_on_context` (earlier Personal Context proposals). Operations apply in the same locked transaction as Personal Context changes, and the saved interaction result lists each outcome with `kind` (`context` or `event`). The canonical reply is composed from those actual outcomes. The Context Builder adds `daily_events` (today through the next seven days, including cancelled events) and `capabilities`, which marks reminder delivery, scheduled planning, briefings and automatic achievement as unavailable.
+Butler: the structured decision gains `event_operations` beside `proposals`. An operation may set `depends_on` (earlier event-operation indexes) or `depends_on_context` (context-proposal indexes). Consecutive operations sharing a `coordination_group` are validated against the resulting schedule and committed atomically; a failed member rejects that group, while unrelated operations retain independent outcomes. Existing targets and source contexts must have been present in the context snapshot at their exact revision. The saved interaction result lists each outcome with `kind` and `operation_index`; event outcomes also include the stable operation identity returned by the deterministic boundary. The canonical reply is composed from actual outcomes. Context preparation includes the full accepted event snapshot, including tombstones, rather than a fixed date window; provider/context capacity failures are surfaced rather than silently truncating the snapshot. The `capabilities` context marks reminder delivery, scheduled planning, briefings and automatic achievement as unavailable.
 
-Not implemented in this milestone: Android Daily Events screens and offline synchronization, automatic achievement after an end time, reminder delivery, automatic planning, and real-provider behavioral evaluation. The mocked tests in `tests/test_daily_events.py` verify contracts and deterministic application only.
+Android now stores account-scoped event projections and immutable mutation outbox operations in Room, uses the shared authenticated Retrofit client, and reconciles event IDs/revisions from receipts and tombstone snapshots. The selected-date screen/editor and conversation event blocks share those local rows. Automatic achievement after an end time, reminder delivery and automatic planning remain outside this milestone. Real-provider behavioral evaluation has not been run; mocked provider tests validate contract/business behavior, not real-model understanding. Verify device behavior on an Android SDK/device and run the real-model suite with an authorized test credential.
 
 ## VS Code debugging
 
@@ -168,7 +222,7 @@ Field conventions: `component`, `phase`, `outcome`, `reason` (stable code), `dur
 | `http_request_id` | Valid client `X-Request-ID` UUID, or a generated UUID; echoed in the response header. |
 | `interaction_id` | Natural Interaction request ID. Bound for worker and provider logs. |
 | `attempt` | Processing attempt number for an interaction. |
-| `operation_id` | Personal Context mutation operation ID. |
+| `operation_id` | Direct Personal Context or Daily Event mutation ID; Butler-proposed outcomes use an ID scoped to request, attempt, kind and operation index. |
 | `provider_request_id` / `provider_completion_id` | OpenAI `x-request-id` response header / completion object ID. |
 
 Correlation is stored in a `ContextVar`; each worker task binds its own interaction and attempt, so concurrent interactions do not inherit each other's identifiers.
@@ -191,11 +245,13 @@ Measured durations: HTTP `duration_ms`, worker `duration_ms` (processing inside 
 |---|---|
 | `HBSession` | Application initialization, session restoration, revalidation and server sign-out outcomes. |
 | `HBNetwork` | HTTP outcomes with `http_request_id`, UUID-free route template, `interaction_id` or `operation_id` when present, and `connectivity_transition`. |
-| `HBRoom` | Room migration 1→2 start and outcome. |
-| `HBWork` | Sync duration, unfinished-queue retries, and worker retry/failure decisions with HTTP status. |
+| `HBRoom` | Room migrations 1→2 and 2→3, event local create/edit/lifecycle/achievement changes, and event receipt reconciliation. |
+| `HBWork` | Context and event outbox replay, reconciliation, sync duration, unfinished-queue retries, and worker retry/failure decisions with HTTP status. |
 | `HBInteraction` | Local acceptance and submit rejection reasons. |
 
 Verbose outcomes (`DEBUG`: successful HTTP responses) are emitted only in debug builds. Warnings and errors are emitted in release builds. Android diagnostics never log a `Throwable` message; only the exception type is recorded. Tokens, Authorization headers, raw URLs, query strings, request/response bodies, conversation text, Personal Context, prompts, responses and raw audio are not logged.
+
+Daily Event diagnostics correlate using event and operation UUIDs and report safe lifecycle/reconciliation outcomes. The local timeline is refreshed from accepted event snapshots after Butler interactions; event titles and descriptions are never logged.
 
 Logcat commands (PowerShell):
 
@@ -209,7 +265,7 @@ Use the UUID from the backend log, or from Android's persisted request, to match
 
 ### Deferred observability
 
-These are not implemented: Daily Event Android logging and screens, voice recorder lifecycle and speech-eligibility logs, context outbox per-record state logs, UI action and validation logs, Talk audio duration metrics, client-observed interaction latency, sanitized stack traces in Android, and any metrics collector, tracing backend or dashboard.
+Remaining gaps include voice recorder lifecycle and speech-eligibility logs, complete context-outbox per-record state logs, general UI action and validation logs outside the Daily Events flow, Talk audio duration metrics, client-observed interaction latency, sanitized stack traces in Android, and any metrics collector, tracing backend or dashboard.
 
 ### Verification status
 

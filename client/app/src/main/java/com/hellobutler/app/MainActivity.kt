@@ -19,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -59,11 +60,71 @@ class MainActivity : ComponentActivity() {
                             )
                             is AppState.Active -> key(current.generation) {
                                 var page by rememberSaveable { mutableStateOf("conversation") }
+                                var contextTarget by rememberSaveable { mutableStateOf<String?>(null) }
+                                var contextBackPage by rememberSaveable { mutableStateOf("settings") }
+                                var contextDraft by remember { mutableStateOf<ContextValue?>(null) }
                                 val savedPages = rememberSaveableStateHolder()
                                 when (page) {
                                     "context", "preferences" -> PersonalContextScreen(
                                         butlerApp.butler, current, page == "preferences",
-                                        onBack = { page = "settings" },
+                                        onBack = {
+                                            page = contextBackPage
+                                            contextTarget = null
+                                            contextDraft = null
+                                        },
+                                        initialEditId = contextTarget,
+                                        initialValue = contextDraft,
+                                    )
+                                    "events" -> DailyEventsScreen(
+                                        butlerApp.butler,
+                                        current,
+                                        onBack = { page = "conversation" },
+                                        onOpenContext = { occurrence, series ->
+                                            val record = occurrence.record
+                                            val value = record.value
+                                            when {
+                                                series -> {
+                                                    contextTarget = value?.exceptionTo ?: record.id
+                                                    contextDraft = null
+                                                }
+                                                value?.exceptionTo != null -> {
+                                                    contextTarget = record.id
+                                                    contextDraft = null
+                                                }
+                                                else -> {
+                                                    contextTarget = null
+                                                    contextDraft = value?.copy(
+                                                        startDate = occurrence.occurrenceDate,
+                                                        endDate = occurrence.occurrenceDate,
+                                                        weekdays = null,
+                                                        exceptionTo = record.id,
+                                                    )
+                                                }
+                                            }
+                                            contextBackPage = "events"
+                                            page = "context"
+                                        },
+                                        onSkipOccurrence = { occurrence ->
+                                            val record = occurrence.record
+                                            val value = record.value
+                                            if (value != null) {
+                                                if (value.exceptionTo != null) {
+                                                    contextTarget = record.id
+                                                    contextDraft = null
+                                                } else {
+                                                    contextTarget = null
+                                                    contextDraft = value.copy(
+                                                        startDate = occurrence.occurrenceDate,
+                                                        endDate = occurrence.occurrenceDate,
+                                                        weekdays = null,
+                                                        exceptionTo = record.id,
+                                                        suppressed = true,
+                                                    )
+                                                }
+                                                contextBackPage = "events"
+                                                page = "context"
+                                            }
+                                        },
                                     )
                                     "settings" -> SettingsScreen(
                                         session, current.profile,
@@ -72,7 +133,10 @@ class MainActivity : ComponentActivity() {
                                     )
                                     else -> savedPages.SaveableStateProvider("conversation") {
                                         ConversationScreen(
-                                            butlerApp.butler, current, onSettings = { page = "settings" },
+                                            butlerApp.butler,
+                                            current,
+                                            onSettings = { page = "settings" },
+                                            onDailyEvents = { page = "events" },
                                         )
                                     }
                                 }

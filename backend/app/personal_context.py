@@ -2,7 +2,7 @@
 
 import hashlib
 import logging
-from datetime import date, time
+from datetime import date, time, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -33,6 +33,7 @@ class ContextValue(BaseModel):
     local_time: time | None = None
     weekdays: list[Literal[0, 1, 2, 3, 4, 5, 6]] | None = None
     exception_to: UUID | None = None
+    suppressed: bool = False
 
     @model_validator(mode="after")
     def validate_scope(self) -> "ContextValue":
@@ -51,6 +52,8 @@ class ContextValue(BaseModel):
             self.start_date is None or self.end_date != self.start_date or self.weekdays is not None
         ):
             raise ValueError("Exceptions must target exactly one date")
+        if self.suppressed and self.exception_to is None:
+            raise ValueError("Only a one-date exception can suppress an occurrence")
         return self
 
     def applies_on(self, day: date) -> bool:
@@ -97,10 +100,18 @@ class ContextRecord(BaseModel):
     value: ContextValue | None
 
 
+class UpcomingOccurrence(BaseModel):
+    """Project a relevant Personal Context record for one locally applicable date."""
+
+    record: ContextRecord
+    occurrence_date: date
+
+
 class ContextMutationResult(BaseModel):
     """Report what a mutation achieved for reconciliation and truthful replies."""
 
     outcome: Literal["accepted", "conflict", "invalid"]
+    operation_id: UUID | None = None
     record: ContextRecord | None = None
     reason: str | None = None
 
@@ -124,6 +135,7 @@ def resolve_applicable_context(records: list[ContextRecord], day: date) -> list[
         record
         for record in active
         if record.value
+        and not record.value.suppressed
         and record.id not in overrides
         and (record.value.exception_to is None or record.value.exception_to in baselines)
     ]
@@ -182,11 +194,18 @@ async def apply_context_mutation(
         parent = await session.get(PersonalContext, (account_id, value.exception_to))
         if not parent or parent.deleted or parent.id == mutation.record_id or parent.exception_to:
             return ContextMutationResult(outcome="invalid", reason="Invalid occurrence baseline")
+        parent_value = ContextValue.model_validate(parent.value)
+        if value.suppressed and parent_value.category not in {
+            "routine",
+            "commitment",
+            "temporary",
+        }:
+            return ContextMutationResult(
+                outcome="invalid", reason="Only an activity occurrence can be skipped"
+            )
         if observed_revisions is not None and observed_revisions[parent.id] != parent.revision:
             return ContextMutationResult(outcome="conflict", reason="The baseline changed")
-        if value.start_date is None or not ContextValue.model_validate(parent.value).applies_on(
-            value.start_date
-        ):
+        if value.start_date is None or not parent_value.applies_on(value.start_date):
             return ContextMutationResult(
                 outcome="invalid", reason="Baseline is inactive on that date"
             )
@@ -218,15 +237,26 @@ async def apply_context_mutation(
 
 @router.get("/upcoming")
 async def list_upcoming(
-    day: date, account: CurrentAccount, session: AuthSession
-) -> list[ContextRecord]:
-    """Derive ongoing or future commitments from accepted context; nothing is stored."""
+    day: date,
+    account: CurrentAccount,
+    session: AuthSession,
+    through: date | None = None,
+) -> list[UpcomingOccurrence]:
+    """Derive applicable routine and commitment occurrences; nothing is stored."""
     records = await load_context(session, account.id)
-    return [
-        record
-        for record in records
-        if record.value and (record.value.end_date is None or record.value.end_date >= day)
-    ]
+    final_day = through or day + timedelta(days=30)
+    if final_day < day:
+        raise HTTPException(422, "through must not precede day")
+    if (final_day - day).days > 366:
+        raise HTTPException(422, "Upcoming range cannot exceed 366 days")
+    output: list[UpcomingOccurrence] = []
+    for offset in range((final_day - day).days + 1):
+        occurrence_date = day + timedelta(days=offset)
+        applicable = resolve_applicable_context(records, occurrence_date)
+        for record in applicable:
+            if record.value and record.value.category in {"routine", "commitment", "temporary"}:
+                output.append(UpcomingOccurrence(record=record, occurrence_date=occurrence_date))
+    return output
 
 
 @router.get("")
@@ -267,6 +297,7 @@ async def mutate_context(
         )
         return ContextMutationResult.model_validate(receipt.result)
     result = await apply_context_mutation(session, account.id, mutation)
+    result.operation_id = operation_id
     session.add(
         ContextMutationReceipt(
             account_id=account.id,
