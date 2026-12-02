@@ -522,7 +522,12 @@ internal class ButlerRepository(
         val started = System.nanoTime()
         val frozen = write(active) { account ->
             val current = dao.event(account, event.localId)
-            if (current?.operationId != event.operationId || current.payload == null) return@write null
+                ?: return@write null
+
+            if (current.operationId != event.operationId || current.payload == null) {
+                return@write null
+            }
+
             current.copy(submitted = true).also { dao.putEvent(it) }
         } ?: return
         val operationId = checkNotNull(frozen.operationId)

@@ -22,6 +22,7 @@ from openai import (
     PermissionDeniedError,
     RateLimitError,
 )
+from openai import omit
 from openai.types.chat import ChatCompletion, ChatCompletionMessageParam
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter, ValidationError
 
@@ -200,7 +201,7 @@ def openai_decider(settings: Settings) -> DecideInteraction:
                 raw = await client.chat.completions.with_raw_response.create(
                     model=model,
                     messages=messages,
-                    modalities=["text"],
+                    modalities=["text"] if audio is not None else omit,
                     store=False,
                     tools=[
                         {
