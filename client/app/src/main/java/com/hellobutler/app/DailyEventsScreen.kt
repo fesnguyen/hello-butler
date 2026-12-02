@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,7 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Surface
+import androidx.compose.material3.Surface as MaterialSurface
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AccountCircle
@@ -43,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -120,7 +122,7 @@ internal fun DailyEventsScreen(
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = androidx.compose.ui.Alignment.CenterVertically,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             IdentityMark(height = 52)
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
@@ -164,137 +166,161 @@ internal fun DailyEventsScreen(
                 }
             }
         }
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = { selectedDateText = selectedDate.minusDays(1).toString() }) {
-                Text("Previous")
-            }
-            Text(
-                selectedDate.format(
-                    DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(Locale.getDefault()),
-                ),
-                modifier = Modifier.padding(top = 12.dp),
-            )
-            TextButton(onClick = { selectedDateText = selectedDate.plusDays(1).toString() }) {
-                Text("Next")
-            }
-        }
-        if (!connected || active.offline) Text("Offline · Showing saved events", color = Amber)
-        else errors[account]?.let { Text(it, color = Error) }
-        TextButton(enabled = !refreshing, onClick = {
-            refreshing = true
-            scope.launch {
-                try {
-                    repository.refreshDailyEvents(active, selectedDate)
-                    loadFailed = false
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    repository.markRefreshFailure(account)
-                    loadFailed = true
-                } finally {
-                    loadComplete = true
-                    refreshing = false
+        // Keep the overlay above the event list, leaving the footer accessible.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { selectedDateText = selectedDate.minusDays(1).toString() }) {
+                        Text("Previous")
+                    }
+                    Text(
+                        selectedDate.format(
+                            DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(Locale.getDefault()),
+                        ),
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                    TextButton(onClick = { selectedDateText = selectedDate.plusDays(1).toString() }) {
+                        Text("Next")
+                    }
                 }
-            }
-        }) { Text(if (refreshing) "Refreshing…" else "Refresh") }
+                if (!connected || active.offline) Text("Offline · Showing saved events", color = Amber)
+                else errors[account]?.let { Text(it, color = Error) }
+                TextButton(enabled = !refreshing, onClick = {
+                    refreshing = true
+                    scope.launch {
+                        try {
+                            repository.refreshDailyEvents(active, selectedDate)
+                            loadFailed = false
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            repository.markRefreshFailure(account)
+                            loadFailed = true
+                        } finally {
+                            loadComplete = true
+                            refreshing = false
+                        }
+                    }
+                }) { Text(if (refreshing) "Refreshing…" else "Refresh") }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (cached == null || (!loadComplete && cached.orEmpty().isEmpty())) {
-                item { Text("Loading events…") }
-            } else {
-                val timed = cached.orEmpty().filter { it.startTime != null }
-                    .sortedWith(compareBy<LocalDailyEvent> { it.startTime }.thenBy { it.serverId ?: it.localId })
-                val anytime = cached.orEmpty().filter { it.startTime == null }
-                    .sortedWith(compareBy<LocalDailyEvent> { it.title.orEmpty() }.thenBy { it.serverId ?: it.localId })
-                val allEvents = timed + anytime
-                val completed = allEvents.count { it.achievement == "completed" }
-                item {
-                    Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
-                        Text(
-                            "Your day",
-                            style = androidx.compose.material3.MaterialTheme.typography.headlineMedium,
-                            color = Ink,
-                        )
-                        Text(
-                            "$completed of ${allEvents.size} complete",
-                            style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                            color = Forest,
-                        )
-                    }
-                }
-                if (timed.isEmpty() && anytime.isEmpty()) {
-                    item {
-                        Text(
-                            if (loadFailed) "Could not load events for this date. Try Refresh."
-                            else "A clear day\n\nNothing is planned yet. Add an event or ask Butler to help organize your day.",
-                        )
-                    }
-                }
-                items(timed, key = { it.localId }) { event ->
-                    DailyEventRow(
-                        event,
-                        onEdit = { editing = event },
-                        onAchievement = { value ->
-                            scope.launch {
-                                try {
-                                    repository.correctAchievement(active, event, value)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    repository.markRefreshFailure(account)
-                                }
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (cached == null || (!loadComplete && cached.orEmpty().isEmpty())) {
+                        item { Text("Loading events…") }
+                    } else {
+                        val timed = cached.orEmpty().filter { it.startTime != null }
+                            .sortedWith(compareBy<LocalDailyEvent> { it.startTime }.thenBy { it.serverId ?: it.localId })
+                        val anytime = cached.orEmpty().filter { it.startTime == null }
+                            .sortedWith(compareBy<LocalDailyEvent> { it.title.orEmpty() }.thenBy { it.serverId ?: it.localId })
+                        val allEvents = timed + anytime
+                        val completed = allEvents.count { it.achievement == "completed" }
+                        item {
+                            Column(Modifier.padding(top = 4.dp, bottom = 8.dp)) {
+                                Text(
+                                    "Your day",
+                                    style = androidx.compose.material3.MaterialTheme.typography.headlineMedium,
+                                    color = Ink,
+                                )
+                                Text(
+                                    "$completed of ${allEvents.size} complete",
+                                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                                    color = Forest,
+                                )
                             }
-                        },
-                    )
-                }
-                if (anytime.isNotEmpty()) item { Text("Anytime", color = Forest) }
-                items(anytime, key = { it.localId }) { event ->
-                    DailyEventRow(
-                        event,
-                        onEdit = { editing = event },
-                        onAchievement = { value ->
-                            scope.launch {
-                                try {
-                                    repository.correctAchievement(active, event, value)
-                                } catch (cancelled: CancellationException) {
-                                    throw cancelled
-                                } catch (_: Exception) {
-                                    repository.markRefreshFailure(account)
-                                }
+                        }
+                        if (timed.isEmpty() && anytime.isEmpty()) {
+                            item {
+                                Text(
+                                    if (loadFailed) "Could not load events for this date. Try Refresh."
+                                    else "A clear day\n\nNothing is planned yet. Add an event or ask Butler to help organize your day.",
+                                )
                             }
-                        },
-                    )
-                }
-                item {
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Text("Upcoming", color = Forest)
-                }
-                if (upcomingItems == null) item { Text("Upcoming commitments are unavailable until refreshed.") }
-                else if (upcomingItems.isEmpty()) item { Text("No upcoming commitments.") }
-                items(upcomingItems.orEmpty(), key = { "${it.record.id}-${it.occurrenceDate}" }) { occurrence ->
-                    val value = occurrence.record.value
-                    if (value != null) {
-                        Column(Modifier.fillMaxWidth().clickable { selectedUpcoming = occurrence }.padding(8.dp)) {
-                            Text(value.content)
-                            val ongoing = value.startDate != null &&
-                                value.startDate < occurrence.occurrenceDate &&
-                                (value.endDate == null || value.endDate >= occurrence.occurrenceDate)
-                            Text(
-                                "${occurrence.occurrenceDate}" +
-                                    (if (ongoing) " · Ongoing" else "") +
-                                    " · ${value.category.replace('_', ' ')}",
-                                color = Forest,
+                        }
+                        items(timed, key = { it.localId }) { event ->
+                            DailyEventRow(
+                                event,
+                                onEdit = { editing = event },
+                                onAchievement = { value ->
+                                    scope.launch {
+                                        try {
+                                            repository.correctAchievement(active, event, value)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            repository.markRefreshFailure(account)
+                                        }
+                                    }
+                                },
                             )
+                        }
+                        if (anytime.isNotEmpty()) item { Text("Anytime", color = Forest) }
+                        items(anytime, key = { it.localId }) { event ->
+                            DailyEventRow(
+                                event,
+                                onEdit = { editing = event },
+                                onAchievement = { value ->
+                                    scope.launch {
+                                        try {
+                                            repository.correctAchievement(active, event, value)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            repository.markRefreshFailure(account)
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                        item {
+                            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                            Text("Upcoming", color = Forest)
+                        }
+                        if (upcomingItems == null) item { Text("Upcoming commitments are unavailable until refreshed.") }
+                        else if (upcomingItems.isEmpty()) item { Text("No upcoming commitments.") }
+                        items(upcomingItems.orEmpty(), key = { "${it.record.id}-${it.occurrenceDate}" }) { occurrence ->
+                            val value = occurrence.record.value
+                            if (value != null) {
+                                Column(Modifier.fillMaxWidth().clickable { selectedUpcoming = occurrence }.padding(8.dp)) {
+                                    Text(value.content)
+                                    val ongoing = value.startDate != null &&
+                                            value.startDate < occurrence.occurrenceDate &&
+                                            (value.endDate == null || value.endDate >= occurrence.occurrenceDate)
+                                    Text(
+                                        "${occurrence.occurrenceDate}" +
+                                                (if (ongoing) " · Ongoing" else "") +
+                                                " · ${value.category.replace('_', ' ')}",
+                                        color = Forest,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
+            if (conversationOpen) {
+                Box(
+                    Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    MaterialSurface(
+                        modifier = Modifier.fillMaxWidth().fillMaxSize(0.88f),
+                        shape = RoundedCornerShape(28.dp),
+                        color = Surface,
+                        tonalElevation = 4.dp,
+                    ) {
+                        ConversationScreen(
+                            repository = repository,
+                            active = active,
+                            onSettings = onProfile,
+                            onDailyEvents = { conversationOpen = false },
+                            onClose = { conversationOpen = false },
+                            initialTextMode = conversationMode == "text",
+                        )
+                    }
+                }
+            }
         }
-    }
-    }
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Button(
@@ -324,28 +350,6 @@ internal fun DailyEventsScreen(
                 Icon(Icons.Filled.Keyboard, contentDescription = null, tint = Forest, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Text")
-            }
-        }
-    }
-    if (conversationOpen) {
-        Box(
-            Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().fillMaxSize(0.88f),
-                shape = RoundedCornerShape(28.dp),
-                color = Surface,
-                tonalElevation = 4.dp,
-            ) {
-                ConversationScreen(
-                    repository = repository,
-                    active = active,
-                    onSettings = onProfile,
-                    onDailyEvents = { conversationOpen = false },
-                    onClose = { conversationOpen = false },
-                    initialTextMode = conversationMode == "text",
-                )
             }
         }
     }
@@ -393,16 +397,16 @@ private fun DailyEventRow(
     }
     val time = event.startTime?.let { start ->
         "${if (event.precision == "approximate") "~" else ""}$start" +
-            event.endTime?.let { "–$it" }.orEmpty()
+                event.endTime?.let { "–$it" }.orEmpty()
     } ?: "Anytime"
-    Surface(
+    MaterialSurface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = if (event.achievement == "completed") PrimaryContainer else Surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, SubtleBorder),
     ) {
         Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Surface(
+            MaterialSurface(
                 modifier = Modifier.width(4.dp).heightIn(min = 64.dp),
                 shape = RoundedCornerShape(2.dp),
                 color = accent,
